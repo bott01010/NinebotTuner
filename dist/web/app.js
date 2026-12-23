@@ -88,7 +88,7 @@
   // 应用版本与更新源（GitHub Releases）
   var APP_VERSION = '1.1.8';
   // GitHub 仓库：改成你真实的「用户名/仓库名」
-  var GH_REPO = 'runoob/NinebotTuner';
+  var GH_REPO = 'bott01010/NinebotTuner';
   // GitHub Releases 更新检查 API（返回 JSON，可精确比对版本）
   var UPDATE_URL = 'https://api.github.com/repos/' + GH_REPO + '/releases/latest';
   // 下载线路：GitHub 直连 + 加速镜像（国内下载慢时可切换）
