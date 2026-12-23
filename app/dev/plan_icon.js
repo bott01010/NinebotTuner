@@ -1,0 +1,1 @@
+module.exports=[{width:400,height:400,mobile:false,wait:300}];

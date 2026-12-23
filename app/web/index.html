@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0d0a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f5d2b'/%3E%3Cpath d='M36 8 16 36h13l-3 20 22-30H34z' fill='%23b6e388'/%3E%3C/svg%3E">
+<title>九号控调参</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <button id="btnBack" class="icon-btn" aria-label="返回/说明" title="说明">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+    </button>
+    <h1>九号控调参</h1>
+    <div class="top-actions">
+      <button id="btnTheme" class="icon-btn" aria-label="切换主题" title="切换深浅主题">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button id="btnSettings" class="icon-btn" aria-label="设置" title="设置（参数寄存器映射等）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 0 0 12 8.5z"/><path d="M12 2.5v3M12 18.5v3M4.5 12h3M16.5 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1"/></svg>
+      </button>
+      <button id="btnRefresh" class="icon-btn" aria-label="刷新/重新读取" title="从车辆重新读取">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4.5V9h-4.5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="globalConn" class="global-conn">
+    <span id="connChip" class="status"><i class="dot"></i><span id="connText">未连接</span></span>
+    <span id="connModel" class="conn-model"></span>
+    <button id="btnConnect" class="btn primary">连接车辆</button>
+    <button id="btnSim" class="btn">模拟演示</button>
+  </div>
+
+  <main id="content"></main>
+
+  <div id="liveFloat" class="live-float hidden">
+    <button id="liveFloatHead" class="live-float-head" type="button">
+      <span>实时数据</span>
+      <span class="chev"></span>
+    </button>
+    <div id="liveFloatBody" class="live-float-body">
+      <div id="liveFloatGrid" class="tiles c2"></div>
+    </div>
+  </div>
+
+  <div class="footnote">* 写入 Flash 后需断电重启控制器生效 · 参数写入有风险，请逐项确认后操作<br>车型电流 / 弱磁参考值来自网络公开资料，仅供参考，以实车为准<br>本工具为第三方调试工具，与九号（Ninebot）官方无关</div>
+</div>
+
+<footer class="bottombar">
+  <div class="inner">
+    <button id="navMonitor" class="nav-item sel" type="button" aria-label="监控">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-7 5 14L17 12h4"/></svg>
+      <span>监控</span>
+    </button>
+    <button id="navParam" class="nav-item" type="button" aria-label="参数">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3"/><path d="M12 18v3"/><path d="M3 12h3"/><path d="M18 12h3"/><circle cx="12" cy="12" r="3"/></svg>
+      <span>参数</span>
+    </button>
+    <button id="navMine" class="nav-item" type="button" aria-label="我的">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>
+      <span>我的</span>
+    </button>
+    <button id="btnFlash" class="btn-flash" title="写入 Flash">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="16" rx="2.5"/><path d="M9 4.5v3h6v-3"/><path d="M9 15.5l2 2 4-4.5"/></svg>
+      <span id="flashText">写入 Flash*</span>
+    </button>
+  </div>
+</footer>
+
+<!-- 通用底部弹层 -->
+<div id="scrim" class="scrim">
+  <div id="sheet" class="sheet" role="dialog" aria-modal="true"></div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<!-- 启动声明：未同意前不启用工具 -->
+<div id="legal" class="legal" role="alertdialog" aria-modal="true" aria-labelledby="legalTitle">
+  <div class="legal-card" id="legalCard">
+    <div class="legal-icon">!</div>
+    <h2 id="legalTitle">使用前请阅读 · 免责声明与责任划分</h2>
+    <p class="legal-lead">本工具（网页版 / 安卓 APK / iOS IPA，以下统称「本工具」）在继续使用前，请你务必完整阅读以下条款：</p>
+    <p class="legal-lead legal-final"><b>电自本身车速法定只有 25 km/h；本网页 / App 只供个人研究测试，只准在赛道、封闭道路自行实验；自行上路后的责任与本人无关。再次强调！</b></p>
+    <ol class="legal-list">
+      <li><b>仅限个人学习研究：</b>本工具仅供个人对自有车辆进行技术学习、研究与调试使用；严禁用于非法改装、营运、竞赛、解除限速上路行驶或其他违法用途。</li>
+      <li><b>非官方、无授权：</b>本工具为第三方独立开发，与九号公司（Ninebot / Segway）及其关联公司无任何关系，未获其授权或认可；「九号」等商标归其权利人所有。</li>
+      <li><b>数据仅供参考：</b>车型库中的母线 / 相电流、限速、弱磁等数值来自网络公开资料整理与合理推算，可能不准确、不完整，或与你的车辆年款、批次、固件不符；本工具不作任何准确性保证。</li>
+      <li><b>改装风险自担：</b>调整电流、弱磁、限速、电刹回收等参数，可能造成控制器 / 电机 / 电池过流、过热、烧毁、起火、续航骤降、车辆失控或事故，并可能导致车辆失去原厂质保。由此产生的人身伤害、财产损失及其他一切直接或间接后果，均由使用者自行承担。</li>
+      <li><b>操作要求：</b>请勿超过车型库标注的原厂上限盲目调高；每次只改一项、小步调整并实测；写入时车辆必须静止，写入后断电重启验证；新国标电动自行车不得解除 25 km/h 限速上路。</li>
+      <li><b>合规与资格：</b>请遵守当地法律法规；驾驶电动摩托车需持有相应驾驶证；未成年人及无驾驶资格者请勿使用。</li>
+      <li><b>不提供担保：</b>本工具按「现状」提供，不保证可用性、连续性或无错误；因使用或无法使用本工具造成的任何损失，开发者不承担责任。</li>
+    </ol>
+    <p class="legal-lead legal-final"><b>电自本身车速法定只有 25 km/h；本网页 / App 只供个人研究测试，只准在赛道、封闭道路自行实验；自行上路后的责任与本人无关。再次强调！</b></p>
+    <p class="legal-lead">点击「我已知晓并自行承担风险」即表示你已阅读、理解并同意上述全部内容；若不同意，请点击「不同意并退出」。</p>
+    <div class="legal-actions">
+      <button id="legalAgree" class="btn primary legal-agree" type="button">我已知晓并自行承担风险，继续使用</button>
+      <button id="legalDeny" class="btn outline" type="button">不同意并退出</button>
+    </div>
+  </div>
+</div>
+
+<script src="params.js"></script>
+<script src="models.js"></script>
+<script src="protocol.js"></script>
+<script src="ble_shim.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

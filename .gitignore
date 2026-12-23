@@ -1,0 +1,44 @@
+# 项目数据（不要上传）
+.workbuddy/
+
+# 编译产物（APK/IPA 的中间构建目录）
+app/android/build/
+app/ios/.build/
+app/ios/*.app/
+
+# 反编译/中间产物
+apk_src/
+extract/
+ref_debug/
+ref_nbdebug/
+appivated/
+all_arsc_strings.txt
+axml.py
+ios_build.log
+
+# dev 临时脚本片段（_ 开头）
+app/dev/_*.txt
+app/dev/_*.py
+
+# 签名密钥（绝不上传，泄露会被冒名）
+*.keystore
+*.jks
+*.p12
+*.key
+app/android/*.keystore
+
+# 截图与临时
+shots/
+emu_shots/
+web_shots/
+web_shots_*/
+*.png
+*.jpg
+*.log
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 临时文件
+*.miora

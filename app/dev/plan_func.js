@@ -1,0 +1,22 @@
+module.exports = [
+  { name: 'legal-agree', eval: 'document.getElementById("legalAgree").click(); "ok"', wait: 250 },
+  { name: 'sim', eval: 'document.getElementById("btnSim").click(); "ok"', wait: 900 },
+  { name: 'plus', eval: 'var b = document.querySelector(\'.row[data-id="maxPhase_D"] .step-btn:last-child\'); b.click(); b.click(); JSON.stringify({pill: document.querySelector(\'.row[data-id="maxPhase_D"] .pill\').textContent, sync: document.getElementById("syncText").textContent, chip: document.querySelector(".gear-chip.sel").textContent})', print: true },
+  { name: 'sim2', wait: 1500 },
+  { name: 'sample', eval: 'document.querySelector(".btn-auto").click(); "clicked"', print: true, wait: 900 },
+  { name: 'sample-mid', eval: 'JSON.stringify({st: document.getElementById("smpSt").textContent, pct: document.getElementById("smpPct").textContent})', print: true },
+  { name: 'sample-end', wait: 1500, eval: 'JSON.stringify({st: document.getElementById("smpSt").textContent, pct: document.getElementById("smpPct").textContent, tiles: Array.from(document.querySelectorAll(\'[data-sec="sample"] .tile .v\')).map(function(e){return e.textContent.trim();})})', print: true },
+  { name: 'preset', eval: 'Array.from(document.querySelectorAll(".preset-chip")).filter(function(e){return e.textContent.indexOf("弹射")>=0;})[0].click(); JSON.stringify({ls: document.querySelector(\'.row[data-id="launchSlope"] .pill\').textContent, w: document.querySelector(\'.row[data-id="throttleWeight"] .pill\').textContent, sync: document.getElementById("syncText").textContent})', print: true },
+  { name: 'flash', eval: 'document.getElementById("btnFlash").click(); "flash-clicked"', wait: 1100, print: true },
+  { name: 'after', eval: 'JSON.stringify({sync: document.getElementById("syncText").textContent, flashTxt: document.getElementById("flashText").textContent, toast: document.getElementById("toast").textContent})', print: true },
+  { name: 'gearS', eval: 'document.querySelector(".gear-chip[data-gear=\\"S\\"]").click(); JSON.stringify({sel: document.querySelector(".gear-chip.sel").textContent.slice(0,20), rows: Array.from(document.querySelectorAll(\'[data-sec="gear"] .row-title\')).map(function(e){return e.textContent;})})', print: true },
+  { name: 'exact', eval: 'document.querySelector(\'.row[data-id="rpmCap"] .pill\').click(); "opened"', wait: 300 },
+  { name: 'exact2', eval: 'var i = document.querySelector("#dlgInput input"); if (i) { i.value = "99"; document.querySelector(\'[data-act="ok"]\').click(); "set"; } else { document.querySelector("#sheet").innerHTML.slice(0, 120); }', print: true, wait: 200 },
+  { name: 'exact3', eval: 'JSON.stringify({rpmCap: document.querySelector(\'.row[data-id="rpmCap"] .pill\').textContent, toast: document.getElementById("toast").textContent})', print: true },
+  { name: 'collapse', eval: 'document.querySelector(\'[data-sec="fw"] .section-head\').click(); document.querySelector(\'[data-sec="fw"]\').className', print: true },
+  { name: 'regmap', eval: 'document.getElementById("btnSettings").click(); setTimeout(function(){ var ta = document.getElementById("inpRegmap"); ta.value = \'{"board":32,"base":640,"regs":{"maxPhase_D":700}}\'; document.getElementById("btnRegSave").click(); }, 150); "will-save"', wait: 600 },
+  { name: 'regmap2', eval: 'JSON.stringify({regmap: localStorage.getItem("xc.regmap"), log: document.querySelectorAll("#logBox div").length, toast: document.getElementById("toast").textContent})', print: true },
+  { name: 'regreset', eval: 'document.getElementById("btnRegReset").click(); "reset"', wait: 200, print: false },
+  { name: 'regmap3', eval: 'JSON.stringify({regmap: localStorage.getItem("xc.regmap"), sheetOpen: document.getElementById("scrim").className})', print: true,
+    shot: 'func_settings' }
+];

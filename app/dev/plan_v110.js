@@ -1,0 +1,8 @@
+module.exports = [
+  { name: 'legal', eval: 'document.getElementById("legalAgree").click(); "ok"', wait: 250 },
+  { name: 'monitor', eval: 'JSON.stringify({nav:Array.from(document.querySelectorAll(".bottombar .nav-item")).map(function(n){return n.textContent.trim()+":"+n.classList.contains("sel")}).join("|"), secs:Array.from(document.querySelectorAll("section[data-sec]")).map(function(s){return s.getAttribute("data-sec")}).join(","), hasConn:!!document.getElementById("btnConnect"), hasSim:!!document.getElementById("btnSim")})', print: true, wait: 350, shot: 'v110_monitor' },
+  { name: 'to-param', eval: 'document.getElementById("navParam").click(); "ok"', wait: 400 },
+  { name: 'param', eval: 'JSON.stringify({nav:Array.from(document.querySelectorAll(".bottombar .nav-item")).map(function(n){return n.textContent.trim()+":"+n.classList.contains("sel")}).join("|"), panels:document.querySelectorAll(".panel").length, secs:Array.from(document.querySelectorAll("section[data-sec]")).map(function(s){return s.getAttribute("data-sec")}).join(","), flashVisible:document.getElementById("btnFlash").style.display!=="none"})', print: true, wait: 350, shot: 'v110_param' },
+  { name: 'to-mine', eval: 'document.getElementById("navMine").click(); "ok"', wait: 400 },
+  { name: 'mine', eval: 'JSON.stringify({nav:Array.from(document.querySelectorAll(".bottombar .nav-item")).map(function(n){return n.textContent.trim()+":"+n.classList.contains("sel")}).join("|"), author:document.querySelector(".mine-author-name")?document.querySelector(".mine-author-name").textContent:null, link:document.querySelector(".mine-link")?document.querySelector(".mine-link").getAttribute("href"):null})', print: true, wait: 350, shot: 'v110_mine' }
+];
