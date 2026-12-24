@@ -139,27 +139,31 @@
   var byId = {};
   params.forEach(function (p) { byId[p.id] = p; });
 
-  // 实时数据寄存器（旧代 ESC 0x20 的公开映射；读不到时自动退回模拟值）
+  // 实时数据寄存器（来自 NinebotDash / ESP32-NBDASH 实车验证的 DIS 板映射）
   var LIVE = {
-    board: 0x20,
+    board: 0x01,   // DIS 仪表板（不是 ESC 0x20）
     regs: {
-      speed: { reg: 0x26, scale: 0.1 },      // km/h
-      phaseI: { reg: 0x53, scale: 0.01 },    // A
-      busI: { reg: 0x49, scale: 0.01 },      // A
-      volt: { reg: 0x47, scale: 0.1 },       // V
-      temp: { reg: 0x3e, scale: 0.1 },       // ℃
-      power: { reg: 0xbd, scale: 1 }         // W
+      speed: { reg: 0x26, scale: 0.1 },      // 车速 km/h（DIS 0x26，le16 ×0.1）
+      power: { reg: 0xbd, scale: 1, signed: true }, // 功率 W（DIS 0xBD，有符号，负=回收）
+      volt: { reg: 0x33, scale: 0.01 },      // 电压 V（DIS 0x33，le16 ×0.01）
+      soc:  { reg: 0xb5, scale: 1 },         // 电量 %（DIS 0xB5，字节0）
+      gear: { reg: 0x09, scale: 1 },         // 档位（DIS 0x09，字节0）
+      range: { reg: 0x25, scale: 0.1 },      // 剩余续航 km（DIS 0x25，le16 ×0.1）
+      trip: { reg: 0xb9, scale: 0.1 },       // 单次里程 km（DIS 0xB9，le16 ×0.1）
+      phaseI: { reg: null, scale: 1 },       // 相电流：暂无公开地址（读不到显示 --）
+      busI: { reg: null, scale: 1 },         // 母线电流：暂无公开地址
+      temp: { reg: null, scale: 1 }          // 温度：暂无公开地址
     }
   };
 
-  // 已知可读的车辆寄存器（来自解析的 APK：板 0x01 / 0xA6 可读写）
+  // 已知可读的车辆寄存器（来自 NinebotDash 实车验证）
   var KNOWN = {
     board: 0x01,
     currentReg: 0xa6,
-    // 仪表/电池信息（只读，来自 APK）
-    soc: { board: 0x10, reg: 0x02, scale: 1 },
-    voltage: { board: 0x01, reg: 0xb1, scale: 1 },
-    capacity: { board: 0x10, reg: 0x1c, scale: 1 }
+    // 仪表/电池信息（只读）
+    soc: { board: 0x01, reg: 0xb5, scale: 1 },       // DIS 0xB5
+    voltage: { board: 0x01, reg: 0x33, scale: 0.01 }, // DIS 0x33 ×0.01
+    capacity: { board: 0x10, reg: 0x1c, scale: 1 }    // BFG 0x10/0x1C
   };
 
   // ---------------------------------------------------------------

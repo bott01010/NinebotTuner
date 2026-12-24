@@ -86,7 +86,7 @@
   var LS_PAGE = 'xc.page';
 
   // 应用版本与更新源（GitHub Releases）
-  var APP_VERSION = '1.1.8';
+  var APP_VERSION = '1.2.0';
   // GitHub 仓库：改成你真实的「用户名/仓库名」
   var GH_REPO = 'bott01010/NinebotTuner';
   // GitHub Releases 更新检查 API（返回 JSON，可精确比对版本）
@@ -634,7 +634,7 @@
   function liveSourceHtml() {
     if (state.mode === 'sim') { return '数据来源：<b>模拟演示</b> · 按当前档位参数实时推算'; }
     if (state.mode === 'ble') {
-      if (state.liveFrom === 'ble') { return '数据来源：<b>实车读取</b> · ESC 0x20 实时寄存器'; }
+      if (state.liveFrom === 'ble') { return '数据来源：<b>实车读取</b> · DIS 0x01 实时寄存器'; }
       if (state.liveFrom === 'sim') { return '车端未返回实时寄存器，已切换 <b>模拟推算</b>'; }
       return '正在读取实时数据…';
     }
@@ -1823,6 +1823,17 @@
       '  <p class="sub" style="margin:8px 0 0">默认映射：板 0x20，参数从 0x0200 起按界面顺序编号（u16 小端，×10^小数位）。实车读写异常时在此校准。</p>' +
       '</div>' +
       '<div class="set-group">' +
+      '  <div class="set-label">寄存器扫描 <small>连车后扫描实车寄存器地址</small></div>' +
+      '  <div class="field" style="margin-top:4px">' +
+      '    <input id="inpScanBoard" type="text" value="32" placeholder="板号(十进制)" style="width:70px">' +
+      '    <input id="inpScanStart" type="text" value="0" placeholder="起始(hex)" style="width:90px">' +
+      '    <input id="inpScanEnd" type="text" value="400" placeholder="结束(hex)" style="width:90px">' +
+      '    <button id="btnScan" class="btn primary" type="button">扫描</button>' +
+      '  </div>' +
+      '  <div class="scan-out" id="scanOut" style="margin-top:8px;font-size:11px;color:var(--text-2);line-height:1.5;max-height:160px;overflow:auto;font-family:monospace"></div>' +
+      '  <p class="sub" style="margin:6px 0 0">会依次读取每个寄存器的 2 字节值，有应答的地址会列出（value=返回的 u16 值）。用于实车摸出真实的寄存器映射。结果可复制发给我分析。</p>' +
+      '</div>' +
+      '<div class="set-group">' +
       '  <div class="set-label">调试日志</div>' +
       '  <button id="btnOpenLog" class="btn outline" type="button" style="width:100%;height:40px">查看 BLE 收发日志（' + state.logs.length + ' 条）</button>' +
       '</div>' +
@@ -1910,7 +1921,53 @@
       toast('已恢复默认寄存器映射（board 0x20，base 0x0200）');
     });
     $('#btnOpenLog', sheet).addEventListener('click', openLog);
+    // 寄存器扫描
+    $('#btnScan', sheet).addEventListener('click', function () {
+      if (state.mode !== 'ble' || !state.session || !state.session.paired) {
+        toast('请先「连接车辆」完成蓝牙认证后再扫描');
+        return;
+      }
+      var board = parseInt($('#inpScanBoard', sheet).value, 10);
+      var start = parseInt($('#inpScanStart', sheet).value, 16);
+      var end = parseInt($('#inpScanEnd', sheet).value, 16);
+      if (isNaN(board) || isNaN(start) || isNaN(end) || start > end || (end - start) > 1024) {
+        toast('参数不对：板号/起始/结束需为数字，且范围不超过 0x400');
+        return;
+      }
+      var out = $('#scanOut', sheet);
+      out.textContent = '扫描中：板 0x' + board.toString(16) + '，0x' + start.toString(16) + ' – 0x' + end.toString(16) + ' …';
+      scanRegs(board, start, end, out);
+    });
     $('button[data-act="close"]', sheet).addEventListener('click', closeModal);
+  }
+
+  // 寄存器扫描：遍历地址范围，收集有应答的寄存器
+  async function scanRegs(board, start, end, outEl) {
+    var found = [];
+    var s = state.session;
+    for (var reg = start; reg <= end; reg++) {
+      try {
+        var r = await s.readReg(board, reg, 2, 260);
+        if (r && typeof r.value === 'number') {
+          found.push({ reg: reg, value: r.value, hex: '0x' + reg.toString(16).toUpperCase().padStart(4, '0') });
+          if (outEl) {
+            outEl.textContent += '\n' + '0x' + reg.toString(16).toUpperCase().padStart(4, '0') + ' = ' + r.value;
+            outEl.scrollTop = outEl.scrollHeight;
+          }
+        }
+      } catch (e) {
+        // 无应答，跳过
+      }
+    }
+    var summary = '扫描完成：共 ' + found.length + ' 个地址有应答（板 0x' + board.toString(16) + '）';
+    if (outEl) { outEl.textContent += '\n\n' + summary; outEl.scrollTop = outEl.scrollHeight; }
+    pushLog(summary);
+    if (found.length) {
+      // 把结果拼成可复制文本，写进日志便于复制
+      var txt = found.map(function (f) { return f.hex + '=' + f.value; }).join('  ');
+      pushLog('扫描结果：' + txt, 'ok');
+    }
+    toast(summary);
   }
 
   function openLog() {
@@ -2194,26 +2251,22 @@
     for (var i = 0; i < keys.length; i++) {
       if (state.session !== s || !s.paired) { break; }
       var def = L.regs[keys[i]];
+      if (!def.reg) { continue; } // 无公开地址的字段（电流/温度）跳过
       try {
         var r = await s.readReg(L.board, def.reg, 2, 260);
-        out[keys[i]] = r.value * def.scale; got++;
+        var rawVal = r.value;
+        if (def.signed && rawVal >= 0x8000) { rawVal = rawVal - 0x10000; } // 有符号（功率负值=回收）
+        out[keys[i]] = rawVal * def.scale; got++;
       } catch (e) { }
-    }
-    if (state.session === s && s.paired && got > 0) {
-      try {
-        var rs = await s.readReg(XP.KNOWN.soc.board, XP.KNOWN.soc.reg, 2, 260);
-        out.soc = rs.value;
-      } catch (e2) { }
     }
     state.liveBusy = false;
     if (state.session !== s) { return; }
     if (got > 0) {
       state.liveFails = 0;
-      if (state.liveFrom !== 'ble') { state.liveFrom = 'ble'; updateLiveSource(); pushLog('实时寄存器读取成功（ESC 0x20）'); }
+      if (state.liveFrom !== 'ble') { state.liveFrom = 'ble'; updateLiveSource(); pushLog('实时寄存器读取成功（DIS 0x01）'); }
       var cur = state.live || {};
       for (var k in out) { cur[k] = out[k]; }
       if (out.speed !== undefined) { cur.rpm = Math.round(out.speed * 1000 / (60 * 1.35)); }
-      if (cur.power === undefined && cur.volt !== undefined && cur.busI !== undefined) { cur.power = Math.round(cur.volt * cur.busI); }
       state.live = cur;
     } else {
       state.liveFails++;
