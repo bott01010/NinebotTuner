@@ -182,25 +182,16 @@
       ocv: [[2.00, 0], [2.50, 8], [2.80, 20], [3.00, 40], [3.20, 65], [3.40, 85], [3.70, 95], [4.00, 100]] }
   ];
 
-  // 计量模块寄存器（默认映射板 0x10；SOC 0x02、容量 0x1c 来自 APK，其余为按功能顺排的默认地址，可在「设置→寄存器映射」覆盖）
+  // 计量模块（BFG）寄存器与容量档编码（来自 NinebotDebug 实车验证）
+  // profile 字节 = (容量档 index << 4) | 电压码；电压码 0=72V 1=60V 2=48V
+  var BFG_CAPACITY_TABLE = [20000, 10500, 18000, 36000, 10500, 26000, 14000, 38000, 13000, 22000, 39000, 45000, 46000, 55000, 52000, 18000]; // mAh
   var BATT = {
-    board: 0x10,
-    fields: [
-      { id: 'chem', reg: 0x30, dec: 0, title: '电池类型编码' },
-      { id: 'nomV', reg: 0x31, dec: 0, title: '标称电压', unit: 'V' },
-      { id: 'fullV', reg: 0x32, dec: 1, title: '满电电压', unit: 'V' },
-      { id: 'emptyV', reg: 0x33, dec: 1, title: '欠压保护', unit: 'V' },
-      { id: 'capAh', reg: 0x1c, dec: 1, title: '电池容量', unit: 'Ah' },
-      { id: 'algo', reg: 0x34, dec: 0, title: 'SOC 算法模式' },
-      { id: 'restMin', reg: 0x35, dec: 0, title: '静置校准时长', unit: 'min' },
-      { id: 'tempK', reg: 0x36, dec: 1, title: '温度补偿', unit: '%' },
-      { id: 'lowWarn', reg: 0x37, dec: 0, title: '低电告警 SOC', unit: '%' },
-      { id: 'maxDisI', reg: 0x38, dec: 0, title: '最大放流上限', unit: 'A' }
-    ],
-    socReg: 0x02,
-    flashReg: 0x02f0,
-    flashMagic: 0x5a5a,
-    voltPresets: [36, 48, 52, 60, 72, 84, 96]
+    board: 0x10,            // BFG 计量模块板
+    profileReg: 0x00,       // 容量档+电压档（单字节）
+    socReg: 0x02,           // SOC %
+    capacityReg: 0x1c,      // 容量（只读回读）
+    voltageCode: { 72: 0, 60: 1, 48: 2 },
+    voltPresets: [48, 60, 72]
   };
 
   function chemById(id) {
@@ -294,6 +285,15 @@
     packInfo: packInfo,
     ocvSoc: ocvSoc,
     estimateSoc: estimateSoc,
+    // BFG 容量档编码（来自 NinebotDebug）
+    bfgCapacityTable: BFG_CAPACITY_TABLE,
+    encodeBfgProfile: function (index, voltageCode) { return ((index & 0x0f) << 4) | (voltageCode & 0x0f); },
+    decodeBfgCapacity: function (profile) {
+      var v = profile & 0xff, code = v & 0x0f, index = (v >> 4) & 0x0f;
+      if (code > 2) { return -1; }
+      if (index === 5 && code === 2) { return 24500; }
+      return BFG_CAPACITY_TABLE[index] != null ? BFG_CAPACITY_TABLE[index] : -1;
+    },
     SECTIONS: SECTIONS,
     throttlePresets: throttlePresets,
     defaults: function () {

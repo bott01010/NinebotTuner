@@ -1116,25 +1116,16 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       ocv: [[2.00, 0], [2.50, 8], [2.80, 20], [3.00, 40], [3.20, 65], [3.40, 85], [3.70, 95], [4.00, 100]] }
   ];
 
-  // 计量模块寄存器（默认映射板 0x10；SOC 0x02、容量 0x1c 来自 APK，其余为按功能顺排的默认地址，可在「设置→寄存器映射」覆盖）
+  // 计量模块（BFG）寄存器与容量档编码（来自 NinebotDebug 实车验证）
+  // profile 字节 = (容量档 index << 4) | 电压码；电压码 0=72V 1=60V 2=48V
+  var BFG_CAPACITY_TABLE = [20000, 10500, 18000, 36000, 10500, 26000, 14000, 38000, 13000, 22000, 39000, 45000, 46000, 55000, 52000, 18000]; // mAh
   var BATT = {
-    board: 0x10,
-    fields: [
-      { id: 'chem', reg: 0x30, dec: 0, title: '电池类型编码' },
-      { id: 'nomV', reg: 0x31, dec: 0, title: '标称电压', unit: 'V' },
-      { id: 'fullV', reg: 0x32, dec: 1, title: '满电电压', unit: 'V' },
-      { id: 'emptyV', reg: 0x33, dec: 1, title: '欠压保护', unit: 'V' },
-      { id: 'capAh', reg: 0x1c, dec: 1, title: '电池容量', unit: 'Ah' },
-      { id: 'algo', reg: 0x34, dec: 0, title: 'SOC 算法模式' },
-      { id: 'restMin', reg: 0x35, dec: 0, title: '静置校准时长', unit: 'min' },
-      { id: 'tempK', reg: 0x36, dec: 1, title: '温度补偿', unit: '%' },
-      { id: 'lowWarn', reg: 0x37, dec: 0, title: '低电告警 SOC', unit: '%' },
-      { id: 'maxDisI', reg: 0x38, dec: 0, title: '最大放流上限', unit: 'A' }
-    ],
-    socReg: 0x02,
-    flashReg: 0x02f0,
-    flashMagic: 0x5a5a,
-    voltPresets: [36, 48, 52, 60, 72, 84, 96]
+    board: 0x10,            // BFG 计量模块板
+    profileReg: 0x00,       // 容量档+电压档（单字节）
+    socReg: 0x02,           // SOC %
+    capacityReg: 0x1c,      // 容量（只读回读）
+    voltageCode: { 72: 0, 60: 1, 48: 2 },
+    voltPresets: [48, 60, 72]
   };
 
   function chemById(id) {
@@ -1228,6 +1219,15 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     packInfo: packInfo,
     ocvSoc: ocvSoc,
     estimateSoc: estimateSoc,
+    // BFG 容量档编码（来自 NinebotDebug）
+    bfgCapacityTable: BFG_CAPACITY_TABLE,
+    encodeBfgProfile: function (index, voltageCode) { return ((index & 0x0f) << 4) | (voltageCode & 0x0f); },
+    decodeBfgCapacity: function (profile) {
+      var v = profile & 0xff, code = v & 0x0f, index = (v >> 4) & 0x0f;
+      if (code > 2) { return -1; }
+      if (index === 5 && code === 2) { return 24500; }
+      return BFG_CAPACITY_TABLE[index] != null ? BFG_CAPACITY_TABLE[index] : -1;
+    },
     SECTIONS: SECTIONS,
     throttlePresets: throttlePresets,
     defaults: function () {
@@ -3032,7 +3032,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
   var LS_PAGE = 'xc.page';
 
   // 应用版本与更新源（GitHub Releases）
-  var APP_VERSION = '1.2.0';
+  var APP_VERSION = '1.2.1';
   // GitHub 仓库：改成你真实的「用户名/仓库名」
   var GH_REPO = 'bott01010/NinebotTuner';
   // GitHub Releases 更新检查 API（返回 JSON，可精确比对版本）
@@ -4151,10 +4151,11 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
   }
   // 写入计量模块（电池类型 / 电压 / 容量 / 算法）
   async function writeBattery() {
+    var b = state.battery;
     if (state.mode === 'sim') {
       state.battery.lastSoc = batteryEstimate().soc;
       saveBattery();
-      pushLog('模拟写入计量模块：' + XP.chemById(state.battery.chem).name + ' ' + state.battery.nomV + 'V ' + state.battery.capAh + 'Ah，算法=' + (state.battery.optimized ? '优化' : '原厂'), 'ok');
+      pushLog('模拟写入计量模块：' + b.nomV + 'V ' + b.capAh + 'Ah', 'ok');
       toast('模拟模式：已按设置更新计量模块（未操作真实车辆）', 3200);
       renderSection('battery');
       return;
@@ -4163,45 +4164,47 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       toast('请先点「连接车辆」完成蓝牙认证；没有车辆可点「模拟演示」体验', 3200);
       return;
     }
-    var B = XP.BATT;
-    var info = XP.packInfo(state.battery.chem, state.battery.nomV);
-    var chemCode = XP.CHEM.map(function (c) { return c.id; }).indexOf(state.battery.chem);
-    var fields = [
-      ['chem', chemCode], ['nomV', state.battery.nomV],
-      ['fullV', info.fullV], ['emptyV', info.emptyV],
-      ['capAh', state.battery.capAh], ['algo', state.battery.optimized ? 1 : 0]
-    ];
-    var go = await confirmDialog('写入计量模块',
-      '将向计量模块（DIS 板 0x10）写入：\n' +
-      '· 电池类型：' + XP.chemById(state.battery.chem).name + '\n' +
-      '· 标称电压：' + state.battery.nomV + 'V（' + info.series + ' 串，满电 ' + info.fullV + 'V / 欠压 ' + info.emptyV + 'V）\n' +
-      '· 容量：' + state.battery.capAh + 'Ah\n' +
-      '· SOC 算法：' + (state.battery.optimized ? '优化（电压+温度+回差）' : '原厂') + '\n\n' +
-      '写入后需断电重启计量模块生效。因参数设置不当造成的后果由使用者自行承担。',
+    // 找最接近的容量档 index + 电压码 → profile 字节
+    var vCode = XP.BATT.voltageCode[b.nomV];
+    if (vCode === undefined) {
+      toast('标称电压需为 48V / 60V / 72V 之一');
+      return;
+    }
+    var targetMah = Math.round(b.capAh * 1000);
+    var idx = 0, bestDiff = Infinity;
+    XP.bfgCapacityTable.forEach(function (mah, i) {
+      var d = Math.abs(mah - targetMah);
+      if (d < bestDiff) { bestDiff = d; idx = i; }
+    });
+    var profile = XP.encodeBfgProfile(idx, vCode);
+    var actualAh = (XP.decodeBfgCapacity(profile) / 1000).toFixed(1);
+    var go = await confirmDialog('写入计量模块（BFG）',
+      '将向计量模块（板 0x10）写入容量档：\n' +
+      '· 标称电压：' + b.nomV + 'V\n' +
+      '· 容量档 index ' + idx + ' → 实际标称 ' + actualAh + 'Ah（最接近你填的 ' + b.capAh + 'Ah）\n' +
+      '· profile 字节 0x' + profile.toString(16).toUpperCase().padStart(2, '0') + ' 写入寄存器 0x00\n\n' +
+      '写入后需断电重启生效。因设置不当造成的后果由使用者自行承担。',
       '确认写入', '取消');
     if (!go) { return; }
     stopLivePoll();
     state.busy = 'write';
-    var ok = 0, fail = 0;
-    for (var i = 0; i < fields.length; i++) {
-      var f = B.fields.find(function (x) { return x.id === fields[i][0]; });
-      if (!f) { continue; }
-      try {
-        var raw = Math.round(Number(fields[i][1]) * Math.pow(10, f.dec)) & 0xffff;
-        var r = await state.session.writeReg(B.board, f.reg, raw, 2, 650);
-        if (r.status === 0 || r.status === 1) { ok++; pushLog('计量 ' + f.title + ' @0x' + f.reg.toString(16) + ' ← ' + fields[i][1]); }
-        else { fail++; }
-      } catch (e) { fail++; pushLog('计量写入 ' + f.id + ' 失败：' + e.message, 'err'); }
+    try {
+      var r = await state.session.writeReg(XP.BATT.board, XP.BATT.profileReg, profile, 1, 800);
+      state.busy = false;
+      if (r.status === 0 || r.status === 1) {
+        state.battery.capAh = Number(actualAh);
+        state.battery.lastSoc = batteryEstimate().soc;
+        saveBattery();
+        pushLog('计量模块容量档 @0x00 ← ' + profile.toString(16) + '（' + b.nomV + 'V / ' + actualAh + 'Ah）', 'ok');
+        toast('计量模块已写入 ' + b.nomV + 'V / ' + actualAh + 'Ah，断电重启后生效', 3600);
+      } else {
+        toast('计量模块未应答写入（寄存器可能不匹配）', 4200);
+      }
+    } catch (e) {
+      state.busy = false;
+      toast('写入失败：' + e.message, 4200);
     }
-    state.busy = false;
     if (state.mode === 'ble' && state.session && state.session.paired) { startLivePoll(); }
-    if (ok > 0) {
-      state.battery.lastSoc = batteryEstimate().soc;
-      saveBattery();
-      toast('计量模块已写入 ' + ok + ' 项' + (fail ? '（' + fail + ' 项失败）' : '') + '，断电重启后生效', 3600);
-    } else {
-      toast('计量模块未应答写入（寄存器可能不匹配），未修改', 4200);
-    }
     renderSection('battery');
   }
   // SOC 校准：把用户填写/当前估算的 SOC 写进计量模块，让车机仪表同步显示
@@ -4265,35 +4268,27 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
   function renderBatteryCard(card) {
     card.innerHTML = '';
     var b = state.battery;
-    var info = XP.packInfo(b.chem, b.nomV);
     var est = batteryEstimate();
 
-    // 顶部：当前估算 SOC 大数字
+    // 顶部：当前 SOC
     card.appendChild(el('div', { class: 'batt-head' },
       el('div', { class: 'batt-soc', html: '<span class="batt-soc-num">' + est.soc + '</span><span class="batt-soc-unit">%</span>' }),
       el('div', { class: 'batt-meta' },
-        el('div', { class: 'batt-meta-line', text: XP.chemById(b.chem).name + ' · ' + b.nomV + 'V（' + info.series + ' 串）' }),
-        el('div', { class: 'batt-meta-line', text: '满电 ' + info.fullV + 'V · 欠压 ' + info.emptyV + 'V · 容量 ' + b.capAh + 'Ah' }),
-        el('div', { class: 'batt-meta-line sub', text: (state.bvLive === 'live' ? '当前实测电压 ' + est.packV + 'V · ' : '未连接，按标称电压 ' + est.packV + 'V · ') + (b.optimized ? '优化算法（电压+温度+回差）' : '原厂算法') })
+        el('div', { class: 'batt-meta-line', text: b.nomV + 'V · 目标容量 ' + b.capAh + 'Ah' }),
+        el('div', { class: 'batt-meta-line sub', text: (state.bvLive === 'live' ? '当前实测电压 ' + est.packV + 'V · ' : '未连接，按标称电压 ' + est.packV + 'V · ') + '写入后断电重启生效' })
       )
     ));
 
-    // 电池类型选择（segmented）
-    card.appendChild(el('div', { class: 'batt-label', text: '电池种类' }));
-    var chemSeg = el('div', { class: 'seg batt-seg', id: 'chemSeg' });
-    XP.CHEM.forEach(function (c) {
-      var btn = el('button', { class: c.id === b.chem ? 'sel' : '', type: 'button', 'data-v': c.id, text: c.name,
-        onclick: function () {
-          state.battery.chem = c.id;
-          var info2 = XP.packInfo(c.id, state.battery.nomV);
-          // 切换类型时按该类型标称电压重算串数提示
-          saveBattery(); renderBatteryCard(card);
-        } });
-      chemSeg.appendChild(btn);
+    // 电压档（48/60/72V）
+    card.appendChild(el('div', { class: 'batt-label', text: '标称电压档' }));
+    var vSeg = el('div', { class: 'seg batt-seg' });
+    XP.BATT.voltPresets.forEach(function (vv) {
+      vSeg.appendChild(el('button', { class: b.nomV === vv ? 'sel' : '', type: 'button', 'data-v': vv, text: vv + 'V',
+        onclick: function () { state.battery.nomV = vv; saveBattery(); renderBatteryCard(card); } }));
     });
-    card.appendChild(chemSeg);
+    card.appendChild(vSeg);
 
-    // 电压与容量输入
+    // 容量输入（Ah）
     function numField(label, unit, val, onchg) {
       var inp = el('input', { type: 'text', inputmode: 'decimal', value: String(val) });
       inp.addEventListener('change', function () { onchg(inp.value); });
@@ -4301,47 +4296,21 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
         el('span', { class: 'batt-field-label', text: label }), inp,
         el('span', { class: 'batt-field-unit', text: unit }));
     }
-    var row1 = el('div', { class: 'batt-grid' },
-      numField('标称电压', 'V', b.nomV, function (v) {
-        var n = Number(v); if (!isNaN(n) && n > 0) { state.battery.nomV = Math.round(n); saveBattery(); renderBatteryCard(card); }
-      }),
+    card.appendChild(el('div', { class: 'batt-grid' },
       numField('电池容量', 'Ah', b.capAh, function (v) {
         var n = Number(v); if (!isNaN(n) && n > 0) { state.battery.capAh = n; saveBattery(); renderBatteryCard(card); }
       })
-    );
-    card.appendChild(row1);
-
-    // 电压快捷预设
-    var presets = el('div', { class: 'batt-presets' });
-    XP.BATT.voltPresets.forEach(function (vv) {
-      presets.appendChild(el('button', {
-        class: 'preset-chip' + (b.nomV === vv ? ' sel' : ''), type: 'button', text: vv + 'V',
-        onclick: function () { state.battery.nomV = vv; saveBattery(); renderBatteryCard(card); }
-      }));
-    });
-    card.appendChild(el('div', { class: 'batt-label', text: '电压快捷选择' }), presets);
-
-    // 优化算法开关
-    var algo = el('button', {
-      class: 'switch' + (b.optimized ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': b.optimized ? 'true' : 'false',
-      onclick: function () { state.battery.optimized = !state.battery.optimized; saveBattery(); renderBatteryCard(card); }
-    }, el('span', { class: 'knob' }));
-    card.appendChild(el('div', { class: 'batt-algo' },
-      el('div', null,
-        el('div', { class: 'batt-label', text: '优化 SOC 算法' }),
-        el('div', { class: 'batt-algo-desc', text: b.optimized ? '开路电压 + 温度补偿 + 回差平滑，比原厂纯电压/安时积分更稳、跳数更少' : '使用原厂默认 SOC 算法' })
-      ), algo
     ));
 
     // 操作按钮：写入计量模块 + 校准 SOC
     card.appendChild(el('div', { class: 'batt-actions' },
-      el('button', { class: 'btn primary', type: 'button', onclick: writeBattery, text: '写入计量模块' }),
+      el('button', { class: 'btn primary', type: 'button', onclick: writeBattery, text: '写入容量档' }),
       el('button', { class: 'btn', type: 'button', onclick: calibrateSoc, text: '校准 SOC' })
     ));
 
     if (state.mode === 'ble') {
       card.appendChild(el('div', { class: 'model-warn', style: 'margin-top:10px',
-        text: '提示：写入计量模块会修改电池类型、电压、容量与 SOC 算法；SOC 校准会直接把当前电量写入仪表。计量模块寄存器为默认映射（板 0x10），若你的固件地址不同请在「设置 → 参数寄存器映射」校准。因设置不当导致计量异常或续航判断失误，后果由使用者自行承担。' }));
+        text: '提示：「写入容量档」把电压档+容量档编码成 profile 字节写入计量模块（板 0x10 寄存器 0x00），写入后断电重启生效；「校准 SOC」把电量写入寄存器 0x02。这是对车辆计量模块的实质性修改，因设置不当导致电量显示/续航判断失误，后果由使用者自行承担。' }));
     }
   }
 
