@@ -86,7 +86,7 @@
   var LS_PAGE = 'xc.page';
 
   // 应用版本与更新源（GitHub Releases）
-  var APP_VERSION = '1.2.1';
+  var APP_VERSION = '1.2.3';
   // GitHub 仓库：改成你真实的「用户名/仓库名」
   var GH_REPO = 'bott01010/NinebotTuner';
   // GitHub Releases 更新检查 API（返回 JSON，可精确比对版本）
@@ -1792,15 +1792,29 @@
       '  <p class="sub" style="margin:8px 0 0">默认映射：板 0x20，参数从 0x0200 起按界面顺序编号（u16 小端，×10^小数位）。实车读写异常时在此校准。</p>' +
       '</div>' +
       '<div class="set-group">' +
-      '  <div class="set-label">寄存器扫描 <small>连车后扫描实车寄存器地址</small></div>' +
-      '  <div class="field" style="margin-top:4px">' +
-      '    <input id="inpScanBoard" type="text" value="32" placeholder="板号(十进制)" style="width:70px">' +
-      '    <input id="inpScanStart" type="text" value="0" placeholder="起始(hex)" style="width:90px">' +
-      '    <input id="inpScanEnd" type="text" value="400" placeholder="结束(hex)" style="width:90px">' +
-      '    <button id="btnScan" class="btn primary" type="button">扫描</button>' +
+      '  <div class="set-label">逆向探测 <small>连车后扫寄存器 / 静止↔动作对比</small></div>' +
+      '  <div class="field" style="margin-top:4px;flex-wrap:wrap">' +
+      '    <select id="inpScanBoard" style="flex:1;min-width:120px">' +
+      '      <option value="1">板 0x01 · DIS 仪表</option>' +
+      '      <option value="16">板 0x10 · BFG 电池计量</option>' +
+      '      <option value="35">板 0x23 · TFT 屏幕</option>' +
+      '      <option value="32">板 0x20 · ESC(旧猜)</option>' +
+      '      <option value="4">板 0x04 · BLE 芯片</option>' +
+      '    </select>' +
+      '    <input id="inpScanStart" type="text" value="0" placeholder="起(hex)" style="width:62px">' +
+      '    <input id="inpScanEnd" type="text" value="FF" placeholder="止(hex)" style="width:62px">' +
       '  </div>' +
-      '  <div class="scan-out" id="scanOut" style="margin-top:8px;font-size:11px;color:var(--text-2);line-height:1.5;max-height:160px;overflow:auto;font-family:monospace"></div>' +
-      '  <p class="sub" style="margin:6px 0 0">会依次读取每个寄存器的 2 字节值，有应答的地址会列出（value=返回的 u16 值）。用于实车摸出真实的寄存器映射。结果可复制发给我分析。</p>' +
+      '  <div class="field" style="margin-top:6px;flex-wrap:wrap">' +
+      '    <button id="btnScan" class="btn primary" type="button" style="flex:1">扫描</button>' +
+      '    <button id="btnSnapA" class="btn" type="button" style="flex:1">① 静止快照</button>' +
+      '    <button id="btnSnapB" class="btn" type="button" style="flex:1">② 动作对比</button>' +
+      '  </div>' +
+      '  <div class="scan-out" id="scanOut" style="margin-top:8px;font-size:11px;color:var(--text-2);line-height:1.5;max-height:170px;overflow:auto;font-family:monospace;white-space:pre-wrap"></div>' +
+      '  <div class="field" style="margin-top:6px">' +
+      '    <button id="btnScanDiag" class="btn" type="button" style="flex:1">③ 诊断命令</button>' +
+      '    <button id="btnScanCopy" class="btn outline" type="button" style="flex:1">复制结果</button>' +
+      '  </div>' +
+      '  <p class="sub" style="margin:6px 0 0">① 先点「扫描」看 DIS 板哪些地址有应答；② 点「静止快照」记录静止数值；③ 把后轮离地（注意安全），点「动作对比」并拧转把，3 秒后自动读取并列出<b>数值发生变化的地址</b>——变化的就是车速 / 功率 / 电流 / 转速 / 温度等实时量候选。把结果复制发我分析。</p>' +
       '</div>' +
       '<div class="set-group">' +
       '  <div class="set-label">调试日志</div>' +
@@ -1890,53 +1904,161 @@
       toast('已恢复默认寄存器映射（board 0x20，base 0x0200）');
     });
     $('#btnOpenLog', sheet).addEventListener('click', openLog);
-    // 寄存器扫描
-    $('#btnScan', sheet).addEventListener('click', function () {
-      if (state.mode !== 'ble' || !state.session || !state.session.paired) {
-        toast('请先「连接车辆」完成蓝牙认证后再扫描');
-        return;
-      }
+    // 逆向探测：扫描 / 静止快照 / 动作对比 / 复制
+    function probeArgs() {
       var board = parseInt($('#inpScanBoard', sheet).value, 10);
       var start = parseInt($('#inpScanStart', sheet).value, 16);
       var end = parseInt($('#inpScanEnd', sheet).value, 16);
-      if (isNaN(board) || isNaN(start) || isNaN(end) || start > end || (end - start) > 1024) {
-        toast('参数不对：板号/起始/结束需为数字，且范围不超过 0x400');
-        return;
+      if (isNaN(board) || isNaN(start) || isNaN(end) || start < 0 || end < start || (end - start) > 512) {
+        toast('参数不对：起始/结束填十六进制（如 0 ~ FF），范围不超过 512 个地址');
+        return null;
       }
+      return { board: board, start: start, end: end };
+    }
+    function probeReady() {
+      if (state.mode !== 'ble' || !state.session || !state.session.paired) {
+        toast('请先「连接车辆」完成蓝牙认证后再探测');
+        return false;
+      }
+      return true;
+    }
+    $('#btnScan', sheet).addEventListener('click', async function () {
+      if (!probeReady()) { return; }
+      var args = probeArgs(); if (!args) { return; }
+      await scanRegs(args.board, args.start, args.end, $('#scanOut', sheet));
+    });
+    $('#btnSnapA', sheet).addEventListener('click', async function () {
+      if (!probeReady()) { return; }
+      var args = probeArgs(); if (!args) { return; }
       var out = $('#scanOut', sheet);
-      out.textContent = '扫描中：板 0x' + board.toString(16) + '，0x' + start.toString(16) + ' – 0x' + end.toString(16) + ' …';
-      scanRegs(board, start, end, out);
+      var base = await scanRegs(args.board, args.start, args.end, out);
+      state.probeA = { board: args.board, start: args.start, end: args.end, base: base };
+      var n = Object.keys(base).length;
+      out.textContent += '\n\n【静止快照已保存】板 0x' + args.board.toString(16).toUpperCase() + ' 共 ' + n + ' 个有应答地址，数值记为 A。';
+      out.scrollTop = out.scrollHeight;
+      toast('静止快照已保存（' + n + ' 个地址），接下来点「动作对比」');
+    });
+    $('#btnSnapB', sheet).addEventListener('click', async function () {
+      if (!probeReady()) { return; }
+      var args = probeArgs(); if (!args) { return; }
+      var A = state.probeA;
+      if (!A || A.board !== args.board) { toast('请先点「① 静止快照」记录静止数值'); return; }
+      await scanCompare(args, A, $('#scanOut', sheet));
+    });
+    $('#btnScanDiag', sheet).addEventListener('click', function () {
+      if (!probeReady()) { return; }
+      scanDiag($('#scanOut', sheet));
+    });
+    $('#btnScanCopy', sheet).addEventListener('click', function () {
+      var out = $('#scanOut', sheet);
+      if (!out || !out.textContent.trim()) { toast('还没有探测结果'); return; }
+      copyText(out.textContent);
     });
     $('button[data-act="close"]', sheet).addEventListener('click', closeModal);
   }
 
-  // 寄存器扫描：遍历地址范围，收集有应答的寄存器
+  // 逆向探测：遍历寄存器，返回 { reg: value }（有应答的地址）
+  function hexReg(reg) { return '0x' + ('000' + reg.toString(16).toUpperCase()).slice(-4); }
+  function sleepMs(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   async function scanRegs(board, start, end, outEl) {
-    var found = [];
+    var found = {};
     var s = state.session;
+    var t0 = Date.now();
+    var head = '扫描中：板 0x' + board.toString(16).toUpperCase() + '，' + hexReg(start) + ' – ' + hexReg(end) + '（每地址 140ms 超时）';
+    if (outEl) { outEl.textContent = head; }
     for (var reg = start; reg <= end; reg++) {
+      if (state.session !== s || !s.paired) { break; }
       try {
-        var r = await s.readReg(board, reg, 2, 260);
+        var r = await s.readReg(board, reg, 2, 140);
         if (r && typeof r.value === 'number') {
-          found.push({ reg: reg, value: r.value, hex: '0x' + reg.toString(16).toUpperCase().padStart(4, '0') });
+          found[reg] = r.value;
           if (outEl) {
-            outEl.textContent += '\n' + '0x' + reg.toString(16).toUpperCase().padStart(4, '0') + ' = ' + r.value;
+            outEl.textContent += '\n' + hexReg(reg) + ' = ' + r.value + '  (0x' + r.value.toString(16).toUpperCase() + ')';
             outEl.scrollTop = outEl.scrollHeight;
           }
         }
-      } catch (e) {
-        // 无应答，跳过
-      }
+      } catch (e) { /* 无应答，跳过 */ }
     }
-    var summary = '扫描完成：共 ' + found.length + ' 个地址有应答（板 0x' + board.toString(16) + '）';
-    if (outEl) { outEl.textContent += '\n\n' + summary; outEl.scrollTop = outEl.scrollHeight; }
+    var total = Object.keys(found).length;
+    var dt = ((Date.now() - t0) / 1000).toFixed(1);
+    var summary = '扫描完成（板 0x' + board.toString(16).toUpperCase() + '）：' + total + ' 个地址有应答，用时 ' + dt + 's';
+    if (outEl) { outEl.textContent += '\n' + summary; outEl.scrollTop = outEl.scrollHeight; }
     pushLog(summary);
-    if (found.length) {
-      // 把结果拼成可复制文本，写进日志便于复制
-      var txt = found.map(function (f) { return f.hex + '=' + f.value; }).join('  ');
-      pushLog('扫描结果：' + txt, 'ok');
+    if (total) {
+      pushLog('探测结果：' + Object.keys(found).map(function (k) { return hexReg(Number(k)) + '=' + found[k]; }).join('  '), 'ok');
     }
-    toast(summary);
+    return found;
+  }
+
+  // 动作对比：读取静止快照里所有有应答的地址，找出数值发生变化的（候选：车速/功率/电流/转速/温度）
+  async function scanCompare(args, A, outEl) {
+    var keys = Object.keys(A.base).map(Number).filter(function (k) { return k >= args.start && k <= args.end; });
+    if (!keys.length) { toast('静止快照没有可读地址，请先重扫'); return; }
+    var s = state.session;
+    if (outEl) { outEl.textContent = '动作对比：3 秒后开始读取，请把转把拧住（后轮离地空转，注意安全）…'; }
+    for (var c = 3; c > 0; c--) {
+      await sleepMs(1000);
+      if (outEl) { outEl.textContent = '动作对比：' + (c - 1) + ' 秒后开始读取，请保持拧转把…'; }
+      if (state.session !== s || !s.paired) { return; }
+    }
+    if (outEl) { outEl.textContent = '动作对比：正在读取 ' + keys.length + ' 个地址（保持动作）…'; }
+    var B = {};
+    for (var i = 0; i < keys.length; i++) {
+      if (state.session !== s || !s.paired) { break; }
+      var reg = keys[i];
+      try {
+        // 每个地址连读两次，取第二次，避免读到缓存/抖动
+        await s.readReg(args.board, reg, 2, 150);
+        var r = await s.readReg(args.board, reg, 2, 150);
+        B[reg] = r.value;
+      } catch (e) { }
+    }
+    var changed = [], same = 0;
+    for (var j = 0; j < keys.length; j++) {
+      var k = keys[j];
+      if (B[k] === undefined) { continue; }
+      if (B[k] !== A.base[k]) { changed.push(k); } else { same++; }
+    }
+    var lines = [];
+    lines.push('【动作对比结果】板 0x' + args.board.toString(16).toUpperCase() + '  对照 ' + keys.length + ' 个地址');
+    lines.push('静止 A → 动作 B：');
+    if (changed.length) {
+      changed.sort(function (x, y) { return x - y; });
+      changed.forEach(function (k) {
+        lines.push('  ' + hexReg(k) + ': ' + A.base[k] + ' → ' + B[k] + '   (Δ ' + (B[k] - A.base[k] > 0 ? '+' : '') + (B[k] - A.base[k]) + ')');
+      });
+    } else {
+      lines.push('  （没有地址发生变化：可能车没动 / 转把没拧 / 读数为缓存）');
+    }
+    lines.push('未变化：' + same + ' 个地址');
+    var txt = lines.join('\n');
+    if (outEl) { outEl.textContent = txt; outEl.scrollTop = 0; }
+    pushLog('动作对比：' + changed.length + ' 个地址变化' + (changed.length ? ' → ' + changed.map(hexReg).join(', ') : ''));
+    toast(changed.length ? ('有 ' + changed.length + ' 个地址发生变化，结果已显示') : '没有地址变化，请确认后轮在转 / 转把拧到底后重试');
+  }
+
+  // 0x70 明文诊断命令探测（只读，索引 0xF0–0xFF）
+  async function scanDiag(outEl) {
+    var s = state.session;
+    var names = {
+      0xf1: '灯条', 0xf2: '油门灯设置', 0xf3: '油门输入',
+      0xf4: '功率快照', 0xf5: '功率峰值', 0xf7: '显示能力'
+    };
+    var lines = ['【0x70 诊断命令探测】明文帧 · 只读'];
+    var got = 0;
+    for (var i = 0xf0; i <= 0xff; i++) {
+      if (state.session !== s || !s.paired) { break; }
+      try {
+        var r = await s.readDiag(i, 220);
+        got++;
+        lines.push('  0x' + i.toString(16).toUpperCase() + (names[i] ? ' ' + names[i] : '') + ': ' + XProto.bytesToHex(r.raw));
+        if (outEl) { outEl.textContent = lines.join('\n'); outEl.scrollTop = outEl.scrollHeight; }
+      } catch (e) { /* 无应答 */ }
+    }
+    lines.push('— 完成：' + got + ' / 16 个诊断索引有应答 —');
+    if (outEl) { outEl.textContent = lines.join('\n'); outEl.scrollTop = outEl.scrollHeight; }
+    pushLog('诊断命令探测：' + got + ' / 16 个索引有应答');
+    toast('诊断命令探测完成：' + got + ' 个索引有应答');
   }
 
   function openLog() {

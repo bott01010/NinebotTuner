@@ -541,7 +541,10 @@
       if (start > 0) { this.buffer = this.buffer.subarray(start); }
       if (this.buffer.length < 3) { return; }
       var payloadLen = this.buffer[2];
-      var total = payloadLen + 13;
+      // 0x70/0x71 诊断命令走明文帧：总长 = LEN + 7（加密帧是 LEN + 13）
+      var isPlainDiag = this.buffer.length >= 7 && this.buffer[3] === 0x01 &&
+        this.buffer[4] === 0x3e && this.buffer[5] === 0x71;
+      var total = isPlainDiag ? (payloadLen + 7) : (payloadLen + 13);
       if (this.buffer.length < total) { return; }
       var raw = this.buffer.slice(0, total);
       this.buffer = this.buffer.subarray(total);
@@ -552,8 +555,13 @@
   NinebotSession.prototype._handleRawFrame = function (raw) {
     var obj;
     try {
-      if (!this.crypto) { return; }
-      if (this.crypto.authKey) {
+      // 0x71 诊断应答为明文帧（不经 Encryption2 封装）
+      if (raw.length >= 7 && raw[0] === 0x5a && raw[1] === 0xa5 &&
+          raw[3] === 0x01 && raw[4] === 0x3e && raw[5] === 0x71) {
+        obj = { kind: 'plain', raw: raw, plain: raw };
+      } else if (!this.crypto) {
+        return;
+      } else if (this.crypto.authKey) {
         var r = this.crypto.decryptFrame(raw);
         if (!r.macOk && this._pairAltKey) {
           // 配对确认帧可能用名字会话或 randomC 会话加密：失败则换 alt 重试
@@ -611,6 +619,20 @@
     var enc = this.crypto.encryptFrame(ctr, frame);
     await this._writeRaw(enc);
     return ctr;
+  };
+  NinebotSession.prototype._sendPlain = async function (frame) {
+    await this._writeRaw(frame);
+  };
+  // 0x70 明文诊断命令（来自 NinebotDebug 实车验证），返回 0x71 明文应答
+  NinebotSession.prototype.readDiag = async function (index, timeoutMs) {
+    var wait = this.waitFor(function (o) {
+      return o.kind === 'plain' && o.plain && o.plain.length >= 7 &&
+        o.plain[3] === 0x01 && o.plain[4] === 0x3e && o.plain[5] === 0x71 &&
+        o.plain[6] === (index & 255);
+    }, timeoutMs || 240, '诊断 0x' + index.toString(16));
+    await this._sendPlain(mkFrame(0x01, 0x70, index, []));
+    var r = await wait;
+    return { index: index, raw: r.plain };
   };
 
   // 握手：5B → (已缓存密钥 ? 5D : 5C 配对 → 5D)

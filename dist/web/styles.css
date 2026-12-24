@@ -438,14 +438,15 @@ html[data-theme="dark"] .btn-manual { color: var(--accent-text); }
 .seg button.sel { background: var(--card); color: var(--title); box-shadow: var(--shadow); }
 html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color: var(--chip-sel-text); }
 .field { display: flex; gap: 8px; }
-.field input[type="text"], .field textarea, .sheet textarea {
+.field input[type="text"], .field textarea, .sheet textarea, .field select {
   flex: 1; min-width: 0; width: 100%;
   background: var(--card-2); border: 1px solid var(--line); border-radius: 10px;
   padding: 9px 10px; font-size: 13px; color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   outline: none;
 }
-.field input:focus, .sheet textarea:focus { border-color: var(--chip-sel-border); }
+.field select { font-family: inherit; -webkit-appearance: none; appearance: none; }
+.field input:focus, .sheet textarea:focus, .field select:focus { border-color: var(--chip-sel-border); }
 .sheet textarea { resize: vertical; min-height: 86px; margin-top: 8px; }
 .key-list { display: flex; flex-direction: column; gap: 6px; }
 .key-item {
