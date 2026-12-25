@@ -23,7 +23,7 @@ IPA="$WORK/xtool/XiaoChenControl.ipa"
 [ -f "$IPA" ] || { echo "未找到 IPA: $IPA" >&2; ls -la "$WORK/xtool" 2>/dev/null || true; exit 1; }
 
 mkdir -p "$ROOT/dist"
-OUT="$ROOT/dist/NinebotTuner-v1.7.3-unsigned.ipa"
+OUT="$ROOT/dist/NinebotTuner-v1.7.4-unsigned.ipa"
 cp "$IPA" "$OUT"
 echo "== 产物: $OUT =="
 ls -la "$OUT"

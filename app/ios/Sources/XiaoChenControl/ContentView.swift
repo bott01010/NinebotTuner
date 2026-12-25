@@ -130,6 +130,11 @@ final class XCWebViewController: UIViewController, WKScriptMessageHandler {
     // 页面（app.js）通过 xcUi 通道告知当前主题，用于切换状态栏文字颜色
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "xcUi", let body = message.body as? [String: Any] else { return }
+        // 更新弹窗点击下载：交给系统 Safari 打开下载链接（IPA/APK 由系统下载管理）
+        if let action = body["action"] as? String, action == "openUrl", let s = body["url"] as? String, let u = URL(string: s) {
+            DispatchQueue.main.async { UIApplication.shared.open(u, options: [:], completionHandler: nil) }
+            return
+        }
         let t = (body["theme"] as? String) ?? "dark"
         DispatchQueue.main.async { [weak self] in
             self?.theme.scheme = (t == "light") ? .light : .dark

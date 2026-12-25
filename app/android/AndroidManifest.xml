@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.xiaolinmao.control"
-    android:versionCode="53"
-    android:versionName="1.7.3">
+    android:versionCode="54"
+    android:versionName="1.7.4">
 
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="34" />
+
+    <!-- 更新包下载与安装 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 蓝牙权限：Android 12+ 用 BLUETOOTH_SCAN / CONNECT，旧版本用旧权限 + 定位 -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />

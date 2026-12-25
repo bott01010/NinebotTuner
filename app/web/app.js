@@ -87,7 +87,7 @@
   var LS_PAGE = 'xc.page';
 
   // 应用版本与更新源（GitHub Releases）
-  var APP_VERSION = '1.7.3';
+  var APP_VERSION = '1.7.4';
   // GitHub 仓库：改成你真实的「用户名/仓库名」
   var GH_REPO = 'bott01010/NinebotTuner';
   // GitHub Releases 更新检查 API（返回 JSON，可精确比对版本）
@@ -96,7 +96,7 @@
   var GH_PROXIES = [
     { name: 'GitHub 直连', host: '' },
     { name: 'gh-proxy 加速', host: 'https://gh-proxy.com/' },
-    { name: 'github.tbap.top', host: 'https://github.tbap.top/' }
+    { name: 'tbap 加速', host: 'https://github.tbap.top/' }
   ];
 
   var state = {
@@ -2045,47 +2045,132 @@
         var tag = rel && (rel.tag_name || '');
         var latest = String(tag).replace(/^v/i, '');
         var body = rel && (rel.body || '');
-        // 优先取 .apk 资产，其次取第一个下载资产
+        // 同时找安卓 APK 与苹果 IPA 两个资产
         var assets = rel && rel.assets && rel.assets.length ? rel.assets : [];
-        var apk = null;
+        var apk = null, ipa = null, first = assets.length ? assets[0] : null;
         for (var i = 0; i < assets.length; i++) {
-          if (/\.apk$/i.test(assets[i].name)) { apk = assets[i]; break; }
+          if (/\.apk$/i.test(assets[i].name)) { apk = assets[i]; }
+          if (/\.ipa$/i.test(assets[i].name)) { ipa = assets[i]; }
         }
-        if (!apk && assets.length) { apk = assets[0]; }
+        if (!apk) { apk = first; }
         if (!latest) { toast('未能获取最新版本信息'); return; }
-        if (versionNewer(latest, APP_VERSION) && apk && apk.browser_download_url) {
+        if (versionNewer(latest, APP_VERSION) && (apk || ipa)) {
           var st = $('#mineVerState');
           if (st) { st.textContent = '发现新版本 v' + latest; st.style.color = 'var(--warn)'; }
-          showUpdateDialog(latest, apk.browser_download_url, body);
+          showUpdateDialog(latest, apk, ipa, body);
         } else {
           toast('已是最新版本 v' + APP_VERSION);
         }
       })
       .catch(function () { fail(); });
   }
-  function showUpdateDialog(ver, url, note) {
-    // 多线路：原下载地址 + gh-proxy 镜像
-    var rows = '';
-    GH_PROXIES.forEach(function (p) {
-      var u = url;
-      if (p.host) {
-        // 把 https://github.com/ 前缀替换为加速镜像前缀
-        u = p.host + url.replace(/^https:\/\/github\.com\//, '');
+  function updateProxyUrl(p, url) {
+    if (!p || !p.host) { return url; }
+    return p.host + url; // 加速站格式：前缀 + 完整原始地址（不能去掉 https://github.com/）
+  }
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n >= 1048576) { return (n / 1048576).toFixed(1) + ' MB'; }
+    if (n >= 1024) { return Math.round(n / 1024) + ' KB'; }
+    return n + ' B';
+  }
+  function dlSetProgress(name, pct, got, total, text) {
+    var box = $('#dlProgress');
+    if (!box) { return; }
+    box.style.display = '';
+    var nameEl = $('#dlProgressName'), pctEl = $('#dlProgressPct'), bar = $('#dlProgressBar'), txt = $('#dlProgressText');
+    if (nameEl) { nameEl.textContent = name || '安装包'; }
+    pct = Math.max(0, Math.min(100, Number(pct) || 0));
+    if (pctEl) { pctEl.textContent = Math.round(pct) + '%'; }
+    if (bar) { bar.style.width = pct.toFixed(1) + '%'; }
+    if (txt) {
+      if (text) { txt.textContent = text; }
+      else if (total > 0) { txt.textContent = fmtBytes(got) + ' / ' + fmtBytes(total); }
+      else { txt.textContent = got > 0 ? '已下载 ' + fmtBytes(got) : '正在连接下载服务器…'; }
+    }
+  }
+  // 原生下载完成后回调：type = progress | done | error
+  window.__xcDownloadEvent = function (type, pct, got, total, msg) {
+    var sheet = $('#sheet');
+    var nameEl = sheet ? $('#dlProgressName', sheet) : null;
+    var name = nameEl ? nameEl.textContent : '';
+    if (type === 'progress') { dlSetProgress(name, pct, got, total, ''); }
+    else if (type === 'done') {
+      dlSetProgress(name, 100, total || got, total || got, '下载完成' + (msg ? '：' + msg : '') + '，请确认是否安装');
+      var lines = sheet ? $$('.dl-line', sheet) : [];
+      lines.forEach(function (b) { b.disabled = false; });
+    } else if (type === 'error') {
+      dlSetProgress(name, 0, 0, 0, '下载失败：' + (msg || '未知错误'));
+      var ls = sheet ? $$('.dl-line', sheet) : [];
+      ls.forEach(function (b) { b.disabled = false; });
+      toast('下载失败：' + (msg || '未知错误'), 3600);
+    }
+  };
+  function startUpdateDownload(url, name) {
+    if (!url) { toast('下载地址无效'); return; }
+    var sheet = $('#sheet');
+    var lines = sheet ? $$('.dl-line', sheet) : [];
+    lines.forEach(function (b) { b.disabled = true; });
+    dlSetProgress(name || '安装包', 0, 0, 0, '正在连接下载服务器…');
+    // 安卓壳：原生 DownloadManager 下载（进度条 + 完成后询问安装）
+    try {
+      if (window.XCDownload && typeof window.XCDownload.startDownload === 'function') {
+        window.XCDownload.startDownload(url);
+        return;
       }
-      rows += '<a class="btn dl-line" href="' + u + '" target="_blank" rel="noopener" style="text-decoration:none">' +
-        '<span class="dl-line-name">' + p.name + '</span>' +
-        '</a>';
-    });
-    var noteText = note ? String(note).slice(0, 400) : '有新版本可用';
-    showModal(
+    } catch (e) { }
+    // iOS 壳：交给系统浏览器/Safari 下载
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.xcUi) {
+        window.webkit.messageHandlers.xcUi.postMessage({ action: 'openUrl', url: url });
+        dlSetProgress(name || '安装包', 0, 0, 0, '已打开系统下载链接…');
+        toast('已跳转到下载链接', 2400);
+        return;
+      }
+    } catch (e2) { }
+    // 普通浏览器：直接触发下载
+    try {
+      var a = document.createElement('a');
+      a.href = url; a.download = name || ''; a.rel = 'noopener';
+      document.body.appendChild(a); a.click(); a.remove();
+      dlSetProgress(name || '安装包', 0, 0, 0, '已开始下载，请查看浏览器下载列表');
+    } catch (e3) {
+      window.location.href = url;
+    }
+  }
+  function showUpdateDialog(ver, apk, ipa, note) {
+    function routes(asset) {
+      if (!asset || !asset.browser_download_url) { return '<div class="sub">该平台安装包暂未上传</div>'; }
+      var url = asset.browser_download_url;
+      var kb = asset.size ? ' · ' + fmtBytes(asset.size) : '';
+      var rows = GH_PROXIES.map(function (p, i) {
+        var u = updateProxyUrl(p, url);
+        return '<button class="btn dl-line' + (i === 0 ? ' primary' : '') + '" type="button" data-dl="' + encodeURIComponent(u) + '" data-name="' + encodeURIComponent(asset.name || '') + '">' +
+          '<span class="dl-line-name">' + p.name + (i === 0 ? kb : '') + '</span></button>';
+      }).join('');
+      return '<div class="dl-sub">' + asset.name + '</div><div class="dl-lines">' + rows + '</div>';
+    }
+    var noteText = note ? String(note).slice(0, 400).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>') : '有新版本可用';
+    var sheet = showModal(
       '<h2>发现新版本 v' + ver + '</h2>' +
-      '<p class="sub update-note">' + noteText.replace(/\n/g, '<br>') + '</p>' +
-      '<div class="dl-lines">' + rows + '</div>' +
+      '<p class="sub update-note">' + noteText + '</p>' +
+      '<div class="dl-group"><div class="dl-title">安卓 APK <small>安卓点即下载，完成后询问安装</small></div>' + routes(apk) + '</div>' +
+      '<div class="dl-group"><div class="dl-title">苹果 IPA <small>iOS 未签名，下载后需自签安装</small></div>' + routes(ipa) + '</div>' +
+      '<div id="dlProgress" class="dl-progress" style="display:none">' +
+      '  <div class="dl-progress-top"><span id="dlProgressName">安装包</span><b id="dlProgressPct">0%</b></div>' +
+      '  <div class="dl-progress-bar"><i id="dlProgressBar"></i></div>' +
+      '  <div id="dlProgressText" class="sub" style="margin-top:4px"></div>' +
+      '</div>' +
       '<div class="sheet-actions">' +
       '<button class="btn" data-act="close" type="button">稍后再说</button>' +
       '</div>',
       'dialog');
-    $('button[data-act="close"]').addEventListener('click', closeModal);
+    $$('.dl-line', sheet).forEach(function (b) {
+      b.addEventListener('click', function () {
+        startUpdateDownload(decodeURIComponent(b.getAttribute('data-dl')), decodeURIComponent(b.getAttribute('data-name')));
+      });
+    });
+    $('button[data-act="close"]', sheet).addEventListener('click', closeModal);
   }
 
   function renderMinePage(content) {
