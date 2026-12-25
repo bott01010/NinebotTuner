@@ -87,7 +87,7 @@
   var LS_PAGE = 'xc.page';
 
   // 应用版本与更新源（GitHub Releases）
-  var APP_VERSION = '1.7.4';
+  var APP_VERSION = '1.7.5';
   // GitHub 仓库：改成你真实的「用户名/仓库名」
   var GH_REPO = 'bott01010/NinebotTuner';
   // GitHub Releases 更新检查 API（返回 JSON，可精确比对版本）
@@ -2096,7 +2096,7 @@
     var name = nameEl ? nameEl.textContent : '';
     if (type === 'progress') { dlSetProgress(name, pct, got, total, ''); }
     else if (type === 'done') {
-      dlSetProgress(name, 100, total || got, total || got, '下载完成' + (msg ? '：' + msg : '') + '，请确认是否安装');
+      dlSetProgress(name, 100, total || got, total || got, '下载完成' + (msg ? '：' + msg : ''));
       var lines = sheet ? $$('.dl-line', sheet) : [];
       lines.forEach(function (b) { b.disabled = false; });
     } else if (type === 'error') {
@@ -2119,12 +2119,11 @@
         return;
       }
     } catch (e) { }
-    // iOS 壳：交给系统浏览器/Safari 下载
+    // iOS 壳：原生 URLSession 下载（应用内进度条，完成后询问是否保存/分享）
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.xcUi) {
-        window.webkit.messageHandlers.xcUi.postMessage({ action: 'openUrl', url: url });
-        dlSetProgress(name || '安装包', 0, 0, 0, '已打开系统下载链接…');
-        toast('已跳转到下载链接', 2400);
+        window.webkit.messageHandlers.xcUi.postMessage({ action: 'download', url: url, name: name || '' });
+        dlSetProgress(name || '安装包', 0, 0, 0, '正在连接下载服务器…');
         return;
       }
     } catch (e2) { }

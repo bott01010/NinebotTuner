@@ -279,7 +279,7 @@ public class MainActivity extends Activity {
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, destName);
             if (ext.equals(".apk")) { req.setMimeType("application/vnd.android.package-archive"); }
-            req.addRequestHeader("User-Agent", "NinebotTuner/1.7.4");
+            req.addRequestHeader("User-Agent", "NinebotTuner/1.7.5");
             final long id = downloadManager.enqueue(req);
             jsDownloadEvent("progress", 0, 0, 0, null);
             uiHandler.postDelayed(new Runnable() {

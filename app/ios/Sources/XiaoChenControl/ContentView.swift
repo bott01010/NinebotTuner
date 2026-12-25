@@ -30,10 +30,12 @@ struct WebContainer: UIViewControllerRepresentable {
 }
 
 /// 内嵌网页版的容器：把 WebAssets 写入应用目录 → WKWebView 加载 → 注入原生 BLE 桥
-final class XCWebViewController: UIViewController, WKScriptMessageHandler {
+final class XCWebViewController: UIViewController, WKScriptMessageHandler, URLSessionDownloadDelegate {
     private let theme: ThemeModel
     private var webView: WKWebView!
     private var bridge: XCBleBridge!
+    private var downloadSession: URLSession?
+    private var downloadFileName = ""
 
     init(theme: ThemeModel) {
         self.theme = theme
@@ -128,9 +130,107 @@ final class XCWebViewController: UIViewController, WKScriptMessageHandler {
     """
 
     // 页面（app.js）通过 xcUi 通道告知当前主题，用于切换状态栏文字颜色
+    // MARK: - 应用内更新包下载（URLSession + 进度条 + 完成询问）
+    private func startIosDownload(_ url: URL, name: String) {
+        downloadSession?.invalidateAndCancel()
+        let fallback = url.lastPathComponent.isEmpty ? "NinebotTuner-update.bin" : url.lastPathComponent
+        downloadFileName = name.isEmpty ? fallback : name
+        let cfg = URLSessionConfiguration.default
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 300
+        let sess = URLSession(configuration: cfg, delegate: self, delegateQueue: OperationQueue.main)
+        downloadSession = sess
+        sess.downloadTask(with: url).resume()
+        jsDownloadEvent("progress", 0, 0, 0, nil)
+    }
+
+    private static func jsQuote(_ s: String) -> String {
+        if let data = try? JSONSerialization.data(withJSONObject: [s], options: []),
+           let arr = String(data: data, encoding: .utf8), arr.count >= 2 {
+            return String(arr.dropFirst().dropLast())
+        }
+        return "\"\""
+    }
+
+    private func jsDownloadEvent(_ type: String, _ pct: Int, _ got: Int64, _ total: Int64, _ msg: String?) {
+        let m = msg == nil ? "null" : Self.jsQuote(msg!)
+        let js = "window.__xcDownloadEvent && window.__xcDownloadEvent(\(Self.jsQuote(type)),\(max(0, pct)),\(max(0, got)),\(max(0, total)),\(m));"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if session !== downloadSession { return }
+        let pct = totalBytesExpectedToWrite > 0 ? Int(Double(totalBytesWritten) * 100.0 / Double(totalBytesExpectedToWrite)) : 0
+        jsDownloadEvent("progress", min(99, max(0, pct)), totalBytesWritten, totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : 0, nil)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        if session !== downloadSession { return }
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Downloads", isDirectory: true)
+        try? fm.createDirectory(at: docs, withIntermediateDirectories: true)
+        var name = downloadFileName.isEmpty ? "NinebotTuner-update.bin" : downloadFileName
+        name = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        let dest = docs.appendingPathComponent(name)
+        try? fm.removeItem(at: dest)
+        do {
+            try fm.moveItem(at: location, to: dest)
+            let size = ((try? fm.attributesOfItem(atPath: dest.path))?[.size] as? Int64) ?? 0
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.jsDownloadEvent("done", 100, size, size, dest.lastPathComponent)
+                self.finishIosDownload(dest)
+            }
+        } catch {
+            jsDownloadEvent("error", 0, 0, 0, "保存文件失败：\(error.localizedDescription)")
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if session !== downloadSession { return }
+        guard let e = error else { return }
+        let ns = e as NSError
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        jsDownloadEvent("error", 0, 0, 0, e.localizedDescription)
+    }
+
+    private func finishIosDownload(_ file: URL) {
+        let ext = file.pathExtension.lowercased()
+        let msg: String
+        if ext == "ipa" {
+            msg = "安装包已保存到本机：\n\(file.lastPathComponent)\n\niOS 版本未签名，不能直接安装。点「存储/分享」保存到「文件」，再用电脑自签工具（爱思助手 / Sideloadly）安装。"
+        } else if ext == "apk" {
+            msg = "安装包已保存到本机：\n\(file.lastPathComponent)\n\niOS 无法安装 APK。点「存储/分享」可传到安卓设备安装。"
+        } else {
+            msg = "下载完成：\(file.lastPathComponent)"
+        }
+        let alert = UIAlertController(title: "下载完成", message: msg, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "存储/分享", style: .default) { [weak self] _ in self?.presentShareSheet(file) })
+        alert.addAction(UIAlertAction(title: "关闭", style: .cancel, handler: nil))
+        present(alert, animated: true)
+    }
+
+    private func presentShareSheet(_ file: URL) {
+        let vc = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = self.view
+            pop.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)
+        }
+        present(vc, animated: true)
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "xcUi", let body = message.body as? [String: Any] else { return }
-        // 更新弹窗点击下载：交给系统 Safari 打开下载链接（IPA/APK 由系统下载管理）
+        // 更新弹窗点击下载：原生 URLSession 在应用内下载并显示进度
+        if let action = body["action"] as? String, action == "download", let s = body["url"] as? String, let u = URL(string: s) {
+            let name = (body["name"] as? String) ?? ""
+            DispatchQueue.main.async { [weak self] in self?.startIosDownload(u, name: name) }
+            return
+        }
+        // 其他外部链接交给系统打开
         if let action = body["action"] as? String, action == "openUrl", let s = body["url"] as? String, let u = URL(string: s) {
             DispatchQueue.main.async { UIApplication.shared.open(u, options: [:], completionHandler: nil) }
             return

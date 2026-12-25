@@ -14,15 +14,15 @@
 - **母线限流（实车可写）**：DIS 板 0x01 / 0xA6，写入后自动读回校验；M385C 原厂控制器硬件上限 40A
 - **控制器限速**：板 0x02 的 0x09（只读上限）、0x31、0x53、0x48、0x93，写入前备份原值、写后读回、可恢复
 - **电池计量模块**：板 0x10 BFG 容量档 profile（0x00）与 SOC（0x02）
-- **检查更新**：基于 GitHub Releases 自动检查新版本；弹窗同时提供 APK 与 IPA，直连 / gh-proxy / tbap 三条线路一键点击，安卓应用内下载显示进度并在完成后询问安装
+- **检查更新**：基于 GitHub Releases 自动检查新版本；弹窗同时提供 APK 与 IPA，直连 / gh-proxy / tbap 三条线路一键点击；安卓应用内下载显示进度并在完成后询问安装，iOS 应用内 URLSession 下载并支持存储/分享
 - 深 / 浅双主题、启动免责声明、写入后读回校验
 
 ## 下载
 
 | 平台 | 文件 | 说明 |
 |---|---|---|
-| 安卓 | GitHub Releases：`NinebotTuner-v1.7.4.apk` | 已签名，直接安装 |
-| 苹果 | GitHub Releases：`NinebotTuner-v1.7.4.ipa` | 未签名，需用爱思助手 / Sideloadly 自签 |
+| 安卓 | GitHub Releases：`NinebotTuner-v1.7.5.apk` | 已签名，直接安装 |
+| 苹果 | GitHub Releases：`NinebotTuner-v1.7.5.ipa` | 未签名，需用爱思助手 / Sideloadly 自签 |
 | 网页 | `dist/web/` | 电脑 Chrome/Edge 打开即可（Web Bluetooth） |
 
 ## 快速开始
