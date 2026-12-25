@@ -16,6 +16,10 @@ enum WebAssets {
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f5d2b'/%3E%3Cpath d='M36 8 16 36h13l-3 20 22-30H34z' fill='%23b6e388'/%3E%3C/svg%3E">
 <title>九号控调参</title>
 <link rel="stylesheet" href="styles.css">
+<style>
+  /* 只保留能写车的项：车型页的参考推荐/套用预设不显示；旧动能回收等参考区块不显示 */
+  .model-presets, .model-preset-label, .model-cur, #modelCur { display: none !important; }
+</style>
 </head>
 <body>
 <div id="app">
@@ -41,20 +45,9 @@ enum WebAssets {
     <span id="connChip" class="status"><i class="dot"></i><span id="connText">未连接</span></span>
     <span id="connModel" class="conn-model"></span>
     <button id="btnConnect" class="btn primary">连接车辆</button>
-    <button id="btnSim" class="btn">模拟演示</button>
   </div>
 
   <main id="content"></main>
-
-  <div id="liveFloat" class="live-float hidden">
-    <button id="liveFloatHead" class="live-float-head" type="button">
-      <span>实时数据</span>
-      <span class="chev"></span>
-    </button>
-    <div id="liveFloatBody" class="live-float-body">
-      <div id="liveFloatGrid" class="tiles c2"></div>
-    </div>
-  </div>
 
   <div class="footnote">* 写入 Flash 后需断电重启控制器生效 · 参数写入有风险，请逐项确认后操作<br>车型电流 / 弱磁参考值来自网络公开资料，仅供参考，以实车为准<br>本工具为第三方调试工具，与九号（Ninebot）官方无关</div>
 </div>
@@ -263,31 +256,6 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .conn-model.show { display: inline; }
 .global-conn .btn { flex: none; height: 30px; padding: 0 12px; border-radius: 9px; font-size: 12px; font-weight: 700; }
 .global-conn .btn.primary { flex: 0 0 auto; }
-
-/* ---------------- 右下角悬浮实时数据小窗口 ---------------- */
-.live-float {
-  position: fixed; right: 10px; bottom: calc(150px + env(safe-area-inset-bottom, 0px)); z-index: 45;
-  width: 190px; max-width: calc(100vw - 20px);
-  background: rgba(20, 20, 18, .6);
-  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, .12); border-radius: 14px;
-  box-shadow: 0 10px 32px rgba(0,0,0,.28); overflow: hidden;
-}
-.live-float.hidden { display: none; }
-.live-float-head {
-  width: 100%; display: flex; align-items: center; justify-content: space-between;
-  padding: 7px 10px; color: var(--title); font-size: 12.5px; font-weight: 700;
-  background: rgba(255, 255, 255, .06); border-bottom: 1px solid rgba(255, 255, 255, .08);
-}
-.live-float-head .chev {
-  width: 13px; height: 13px; transition: transform .18s;
-}
-.live-float-body { padding: 6px; }
-.live-float.collapsed .live-float-body { display: none; }
-.live-float .tiles.c2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
-.live-float .tile { padding: 5px 7px; border-radius: 8px; background: rgba(255, 255, 255, .05); }
-.live-float .tile .k { font-size: 9.5px; }
-.live-float .tile .v { font-size: 13px; font-weight: 700; }
 
 @media (min-width: 520px) {
   .global-conn { margin: 0; padding-left: 2px; padding-right: 2px; }
@@ -930,6 +898,12 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
   background: linear-gradient(180deg, var(--btn-1), var(--btn-2));
   color: var(--btn-text); box-shadow: var(--shadow);
 }
+
+.live-window { padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-2); }
+.live-window .tile { padding: 8px; }
+.live-window .tile .k { font-size: 10.5px; }
+.live-window .tile .v { font-size: 15px; font-weight: 700; }
+
 """#
 
     static let paramsJs: String = #"""
@@ -976,6 +950,17 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     P('rpmCap', 'sample', null, '最高转速测试安全封顶',
       '阶段 4 无弱磁空转最高速度上限（默认 75 km/h）', 'km/h', 50, 120, 1, 85, 0)
   ];
+
+  // ---------------------------------------------------------------
+  // 实车可写：母线限流（板 0x01 DIS / 0xA6）
+  // 小陈（XiaoChen_2.0）电流滑块 40–120A 写的就是这里：帧 5AA5 02 3E 01 02 A6 值 00（u16 小端）。
+  // p.real = { board, reg, len } 标定真实板号/寄存器/字节数，读写走 readRealParam/writeFlash，不参与旧的顺序映射。
+  // ---------------------------------------------------------------
+  params.push(
+    P('disLimit', 'dis', null, '母线限流（DIS 0x01 / 0xA6）',
+      '实车写入板 0x01（DIS）寄存器 0xA6（2 字节小端，单位 A）。点底部「写入 Flash*」写车并读回校验，写前自动备份原值；常用范围 40–120A，超 120A 车端可能无回包',
+      'A', 20, 120, 1, 50, 0, { real: { board: 0x01, reg: 0xa6, len: 2 } })
+  );
 
   // ---------------------------------------------------------------
   // 分档动力、电刹与回收（E/D/S）
@@ -1180,9 +1165,9 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
 
   // page: 该分组归属的顶层页（monitor=监控 / param=参数 / mine=我的）
   var SECTIONS = [
-    { id: 'live', title: '实时数据', page: 'monitor' },
     { id: 'model', title: '车型识别与电流 / 弱磁推荐', page: 'monitor' },
-    { id: 'sample', title: '电机采样', page: 'monitor' },
+    { id: 'dis', title: '限流 · DIS 0x01 / 0xA6（实车可写）', page: 'param' },
+    { id: 'speed', title: '控制器限速 · 板 0x02（三层限速 / 车辆参数）', page: 'param' },
     { id: 'gear', title: '分档动力、电刹与回收（E/D/S）', page: 'param' },
     { id: 'regen', title: '松把动能回收（渐增）', page: 'param' },
     { id: 'brake', title: '制动与单转把精细调校', page: 'param' },
@@ -1202,10 +1187,10 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       map = map || {};
       api.BOARD = (typeof map.board === 'number') ? map.board : BOARD;
       var base = (typeof map.base === 'number') ? map.base : BASE;
-      params.forEach(function (p, i) { p.reg = base + i; });
+      params.forEach(function (p, i) { if (!p.real) { p.reg = base + i; } });
       if (map.regs) {
         for (var id in map.regs) {
-          if (byId[id] && typeof map.regs[id] === 'number') { byId[id].reg = map.regs[id] & 0xffff; }
+          if (byId[id] && !byId[id].real && typeof map.regs[id] === 'number') { byId[id].reg = map.regs[id] & 0xffff; }
         }
       }
     },
@@ -1823,9 +1808,9 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
  bus: 50, phase: 250, busEst: true, phaseEst: true, top: 65, poles: 30, limits: { E: 28, D: 48, S: 65 },
  aliases: ['M3 85C MAX', 'M385C MAX', 'M385CMAX'], src: '九号官网/摩托范：M3 85c MAX 系列 72V23Ah 铅酸、12 寸电机、极速 65–70；母线 50A、相 250A 估算' },
  { id: 'm3_85c', name: '九号 M385C（M3 85c）', series: 'M3', cls: '电摩', ebike: false, voltage: 72,
- platform: '72V 24Ah · 1500W / 2300W · 12 寸', ctrl: 'FOC / 鼹鼠控',
- bus: 30, phase: 90, busEst: true, phaseEst: true, top: 52, poles: 30, limits: { E: 26, D: 38, S: 52 },
- aliases: ['M3 85C', 'M385C', 'M385', 'M3 85 C', 'M385 C'], src: '官网 / 摩托范；电流按同系估算' },
+ platform: '72V 24Ah · 1500W / 2300W · 12 寸', ctrl: 'FOC / 鼹鼠控（相线 160–180A）',
+ bus: 40, phase: 180, busEst: false, phaseEst: false, top: 52, poles: 30, limits: { E: 26, D: 38, S: 52 }, capBus: 40,
+ aliases: ['M3 85C', 'M385C', 'M385', 'M3 85 C', 'M385 C'], src: '官网 / 摩托范：72V24Ah 1500W/2300W、极速 52；原厂控制器硬件最高支持 40A 放电（实测 0xA6 写完 100 放电仍只有 40A；0x01/0xA6=40、0x02/0x2C=40、F 档起步峰值≈41.5A），0xA6 只能在 40A 内往下调；相线 160–180A（网络资料，预设按上限 180A 封顶）' },
  { id: 'm3_95c', name: '九号 M395C（M3 95c）', series: 'M3', cls: '电摩', ebike: false, voltage: 72,
  platform: '72V 32Ah · 1500W / 2600W · 12 寸', ctrl: 'FOC / 鼹鼠控',
  bus: 40, phase: 120, busEst: true, phaseEst: true, top: 55, poles: 30, limits: { E: 28, D: 42, S: 55 },
@@ -1985,10 +1970,13 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
  src: '同平台 400W 电自 + 换 72V 高倍率锂电估算（约 60–65 km/h，放流按原厂控上限 +50%），非实测'
  };
  }
- // 建议上限：原厂与解限参考值中较大者 +30%（仅作为预设封顶与 UI 提示，不是硬性安全保证）
+ // 控制器最高放电（母线/相线封顶）：实车确认的控制器铭牌/硬上限写 capBus/capPhase；
+ // 未单独标注的车型按「原厂与解限参考中较大值」作为控制器最高放电（不再凭空 +30% 给超规格预设）
  var bBus = Math.max(o.bus, (o.unlock && o.unlock.bus) || 0);
  var bPh = Math.max(o.phase, (o.unlock && o.unlock.phase) || 0);
- o.hard = { bus: r5(bBus * 1.3), phase: r5(bPh * 1.3) };
+ o.capBus = (typeof o.capBus === 'number' && o.capBus > 0) ? o.capBus : bBus;
+ o.capPhase = (typeof o.capPhase === 'number' && o.capPhase > 0) ? o.capPhase : bPh;
+ o.hard = { bus: Math.min(r5(bBus * 1.3), o.capBus), phase: Math.min(r5(bPh * 1.3), o.capPhase) };
  return o;
  });
 
@@ -2039,6 +2027,8 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
  out['regenLimit_' + g] = r5(bus * (g === 'E' ? 0.30 : (g === 'D' ? 0.35 : 0.50)));
  });
  out.nitro = r5(bus * 1.1);
+ // 实车限流寄存器 DIS 0x01/0xA6：原厂 = 该车型原厂总限流；解限后按对应总流走
+ out.disLimit = r5(bus);
  out.fwBase = r5(ph * 0.22);
  out.fwLow = r5(ph * 0.32);
  out.poles = m.poles || 30;
@@ -2103,8 +2093,15 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
  out.fwBase = r5(s.fwBase * fwB);
  out.fwLow = r5(s.fwLow * fwL);
  out.nitro = Math.min(r5(baseBus * 1.4), r5(baseBus * nt));
+ out.disLimit = Math.min(m.hard.bus, r5(s.disLimit * sb));
  }
  for (id in out) { if (Object.prototype.hasOwnProperty.call(out, id)) { out[id] = clampToParam(id, out[id]); } }
+ // 控制器最高放电封顶：母线/回收类 ≤ hard.bus，相线/电刹类 ≤ hard.phase（原厂控规格不可超）
+ for (id in out) {
+ if (!Object.prototype.hasOwnProperty.call(out, id)) { continue; }
+ if (/^busCont_|^regenLimit_|^disLimit$|^nitro$/.test(id)) { out[id] = Math.min(out[id], m.hard.bus); }
+ else if (/^maxPhase_|^ebrake_|^coast_/.test(id)) { out[id] = Math.min(out[id], m.hard.phase); }
+ }
  return {
  model: m, level: lv.id, label: lv.label, desc: lv.desc,
  values: out, hard: m.hard
@@ -2671,10 +2668,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       if (start > 0) { this.buffer = this.buffer.subarray(start); }
       if (this.buffer.length < 3) { return; }
       var payloadLen = this.buffer[2];
-      // 0x70/0x71 诊断命令走明文帧：总长 = LEN + 7（加密帧是 LEN + 13）
-      var isPlainDiag = this.buffer.length >= 7 && this.buffer[3] === 0x01 &&
-        this.buffer[4] === 0x3e && this.buffer[5] === 0x71;
-      var total = isPlainDiag ? (payloadLen + 7) : (payloadLen + 13);
+      var total = payloadLen + 13;
       if (this.buffer.length < total) { return; }
       var raw = this.buffer.slice(0, total);
       this.buffer = this.buffer.subarray(total);
@@ -2685,13 +2679,8 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
   NinebotSession.prototype._handleRawFrame = function (raw) {
     var obj;
     try {
-      // 0x71 诊断应答为明文帧（不经 Encryption2 封装）
-      if (raw.length >= 7 && raw[0] === 0x5a && raw[1] === 0xa5 &&
-          raw[3] === 0x01 && raw[4] === 0x3e && raw[5] === 0x71) {
-        obj = { kind: 'plain', raw: raw, plain: raw };
-      } else if (!this.crypto) {
-        return;
-      } else if (this.crypto.authKey) {
+      if (!this.crypto) { return; }
+      if (this.crypto.authKey) {
         var r = this.crypto.decryptFrame(raw);
         if (!r.macOk && this._pairAltKey) {
           // 配对确认帧可能用名字会话或 randomC 会话加密：失败则换 alt 重试
@@ -2750,17 +2739,14 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     await this._writeRaw(enc);
     return ctr;
   };
-  NinebotSession.prototype._sendPlain = async function (frame) {
-    await this._writeRaw(frame);
-  };
-  // 0x70 明文诊断命令（来自 NinebotDebug 实车验证），返回 0x71 明文应答
+  // 0x70 诊断命令（NinebotDebug 实车验证）：帧经 Encryption2 加密发送，应答也是加密帧
   NinebotSession.prototype.readDiag = async function (index, timeoutMs) {
     var wait = this.waitFor(function (o) {
-      return o.kind === 'plain' && o.plain && o.plain.length >= 7 &&
+      return o.kind === 'enc' && o.plain && o.plain.length >= 8 &&
         o.plain[3] === 0x01 && o.plain[4] === 0x3e && o.plain[5] === 0x71 &&
         o.plain[6] === (index & 255);
     }, timeoutMs || 240, '诊断 0x' + index.toString(16));
-    await this._sendPlain(mkFrame(0x01, 0x70, index, []));
+    await this._sendEncrypted(mkFrame(0x01, 0x70, index, []));
     var r = await wait;
     return { index: index, raw: r.plain };
   };
@@ -2994,6 +2980,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     return Object.is(r, -0) ? 0 : r;
   }
   function enc(p, v) { return Math.round(Number(v) * Math.pow(10, p.dec)); }
+  function hexUp(n, w) { return ('0000' + (Number(n) || 0).toString(16).toUpperCase()).slice(-(w || 2)); }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function timeStr() {
     var d = new Date();
@@ -3055,7 +3042,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
   var LS_PAGE = 'xc.page';
 
   // 应用版本与更新源（GitHub Releases）
-  var APP_VERSION = '1.2.3';
+  var APP_VERSION = '1.7.3';
   // GitHub 仓库：改成你真实的「用户名/仓库名」
   var GH_REPO = 'bott01010/NinebotTuner';
   // GitHub Releases 更新检查 API（返回 JSON，可精确比对版本）
@@ -3080,7 +3067,8 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     paramTab: 'motor',       // 参数页子标签：motor=电机 | regen=动能回收 | battery=电池计量
     regenMode: 'ramp',       // 动能回收模式：stock=原厂 | brakeOnly=刹车才有 | ramp=优化版(缓慢增加)
     regenLevel: 'mid',       // 动能回收强度：low=慢 | mid=中 | high=快
-    monitorTab: 'model',     // 监控页子标签：model=车型识别与电流推荐 | sample=电机采样
+    monitorTab: 'model',     // 监控页子标签：model=车型识别与电流推荐 | sample=电机采样 | carctl=车控（小陈同款）
+    carctl: { volt: null, soc: null, cur: null }, // 车控面板读数：0x01/0xB1 电压、0xB5 电量、0xA6 放流
     bv: null,                // 电池实时估算 { soc, fullV, emptyV, series }
     bvLive: '',              // 估算来源（'' | 'live' | 'manual'）
     mode: 'idle',            // idle | ble | sim
@@ -3272,6 +3260,43 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       if (a !== b) { out.push(p.id); }
     }
     return out;
+  }
+
+  // ============================================================
+  // 实车寄存器项（p.real = { board, reg, len }，如 板 0x01 DIS / 0xA6 母线限流）
+  // 与旧的顺序映射（板 0x20 / 0x0200+，参考预设）分开：读写都走真实板号/寄存器
+  // ============================================================
+  function realParams() {
+    return XP.params.filter(function (p) { return !!p.real; });
+  }
+  async function readRealParam(s, p, timeout) {
+    var r = await s.readReg(p.real.board, p.real.reg, p.real.len || 2, timeout || 700);
+    return XP.rawToVal(p, r.value);
+  }
+  // 0xA6 原值备份（与「车控」「逆向探测 ⑦⑧」共用同一个 key，任一处写入另一处都能恢复）
+  function loadA6Backup() {
+    try { return JSON.parse(localStorage.getItem('xc.a6backup') || 'null'); } catch (e) { return null; }
+  }
+  function saveA6Backup(val) {
+    try { localStorage.setItem('xc.a6backup', JSON.stringify({ val: val, t: Date.now() })); } catch (e) { }
+  }
+  // 板 0x02 寄存器原值备份（限速页 / ⑥ / 旧 ⑨ 共用）
+  function b2BkLoad() {
+    try { return JSON.parse(localStorage.getItem('xc.b2backup') || '{}') || {}; } catch (e) { return {}; }
+  }
+  function b2BkSave(o) {
+    try { localStorage.setItem('xc.b2backup', JSON.stringify(o)); } catch (e) { }
+  }
+  // 其它入口（车控 / ⑦ / ⑧）直接写了 0xA6 后，把参数页「母线限流」同步成读回值
+  function syncDisParam(v, markSynced) {
+    var p = XP.byId.disLimit;
+    if (!p || typeof v !== 'number' || !isFinite(v)) { return; }
+    var val = roundTo(clamp(v, p.min, p.max), p.dec);
+    state.values[p.id] = val;
+    saveValues();
+    if (markSynced) { state.synced = state.synced || {}; state.synced[p.id] = val; }
+    updateRow(p.id);
+    refreshSync();
   }
 
   // ============================================================
@@ -3577,7 +3602,8 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     { key: 'volt', k: '母线电压', u: 'V', d: 1 },
     { key: 'temp', k: '控制器温度', u: '℃', d: 1 },
     { key: 'soc', k: '电量 SOC', u: '%', d: 0 },
-    { key: 'gear', k: '当前档位', u: '', d: 0 }
+    { key: 'gear', k: '当前档位', u: '', d: 0 },
+    { key: 'limitI', k: '限流 0xA6', u: 'A', d: 0 }
   ];
   function renderLiveCard(card) {
     card.innerHTML = '';
@@ -3603,7 +3629,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
   function liveSourceHtml() {
     if (state.mode === 'sim') { return '数据来源：<b>模拟演示</b> · 按当前档位参数实时推算'; }
     if (state.mode === 'ble') {
-      if (state.liveFrom === 'ble') { return '数据来源：<b>实车读取</b> · DIS 0x01 实时寄存器'; }
+      if (state.liveFrom === 'ble') { return '数据来源：<b>实车读取</b> · DIS 0x01（含限流 0xA6）+ 控制器 0x02（功率/电压单点标定）'; }
       if (state.liveFrom === 'sim') { return '车端未返回实时寄存器，已切换 <b>模拟推算</b>'; }
       return '正在读取实时数据…';
     }
@@ -3634,6 +3660,173 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       var sp = L ? Number(L.speed) || 0 : 0;
       bar.style.width = clamp(sp / lim * 100, 0, 100).toFixed(1) + '%';
     }
+    var hintEl = $('#liveWinHint');
+    if (hintEl) {
+      if (state.mode !== 'ble' || !state.session || !state.session.paired) { hintEl.textContent = '未连接车辆 · 连接后自动刷新'; }
+      else if (state.liveFrom === 'ble') { hintEl.textContent = '实车读取中 · 约每 1.4 秒自动刷新（DIS 0x01 + 控制器 0x02）'; }
+      else if (state.liveFrom === 'sim') { hintEl.textContent = '车端未返回实时数据，暂时无法显示'; }
+      else { hintEl.textContent = '正在读取实时数据…'; }
+    }
+  }
+
+  // ---------- 车控（小陈同款）：读电压/电量/放流 + 0xA6 电流调节滑块 ----------
+  function renderCarCtlCard(card) {
+    card.innerHTML = '';
+    var cc = state.carctl || (state.carctl = { volt: null, soc: null, cur: null });
+    function isConn() { return state.mode === 'ble' && state.session && state.session.paired; }
+    function fmt(v, d, suffix) {
+      return (typeof v === 'number' && isFinite(v)) ? v.toFixed(d) + suffix : '--';
+    }
+    card.appendChild(el('p', { class: 'sub', style: 'margin:0 0 8px',
+      text: '按小陈 App「九号车控」的读法：板 0x01 的 0xB1 电压、0xB5 电量、0xA6 放流（电流/限流）。点按钮直接读；下面滑块可改 0xA6，松手后需点一次确认才写。' }));
+
+    var voltEl, socEl, curEl;
+    var grid = el('div', { class: 'tiles c3' });
+    function mkTile(k, txt) {
+      var num = el('span', { class: 'num', text: txt });
+      grid.appendChild(el('div', { class: 'tile live-tile' },
+        el('div', { class: 'k', text: k }),
+        el('div', { class: 'v' }, num)));
+      return num;
+    }
+    voltEl = mkTile('电池电压', fmt(cc.volt, 2, ' V'));
+    socEl = mkTile('当前电量', fmt(cc.soc, 0, ' %'));
+    curEl = mkTile('放电电流', fmt(cc.cur, 0, ' A'));
+    card.appendChild(grid);
+
+    var msgEl = el('div', { style: 'margin-top:8px;font-family:monospace;font-size:11px;line-height:1.6;white-space:pre-wrap;color:var(--ok);min-height:18px' });
+    function say(t) { msgEl.textContent = t; }
+
+    async function readReg1(reg) {
+      if (!isConn()) { toast('请先连接车辆并完成认证'); return null; }
+      try {
+        var r = await state.session.readReg(1, reg, 2, 700);
+        return r.value;
+      } catch (e) {
+        say('读 板0x01/0x' + ('0' + reg.toString(16).toUpperCase()).slice(-2) + ' 失败：' + e.message);
+        return null;
+      }
+    }
+    async function readVolt() {
+      var v = await readReg1(0xb1);
+      if (v === null) { return; }
+      cc.volt = v / 100; voltEl.textContent = fmt(cc.volt, 2, ' V');
+      say('读 0x01/0xB1 = ' + v + ' → ' + cc.volt.toFixed(2) + ' V');
+    }
+    async function readSoc() {
+      var v = await readReg1(0xb5);
+      if (v === null) { return; }
+      cc.soc = v; socEl.textContent = fmt(cc.soc, 0, ' %');
+      say('读 0x01/0xB5 = ' + v + ' → ' + cc.soc + ' %');
+    }
+    async function readCur() {
+      var v = await readReg1(0xa6);
+      if (v === null) { return; }
+      cc.cur = v; curEl.textContent = fmt(cc.cur, 0, ' A');
+      say('读 0x01/0xA6 = ' + v + ' → ' + cc.cur + ' A');
+      syncSlider();
+    }
+    card.appendChild(el('div', { class: 'field', style: 'margin-top:8px;flex-wrap:wrap' },
+      el('button', { class: 'btn', type: 'button', text: '读电压', onclick: readVolt }),
+      el('button', { class: 'btn', type: 'button', text: '读电量', onclick: readSoc }),
+      el('button', { class: 'btn', type: 'button', text: '读放流', onclick: readCur }),
+      el('button', { class: 'btn primary', type: 'button', text: '一键读全部', onclick: async function () { await readVolt(); await readSoc(); await readCur(); } })
+    ));
+
+    card.appendChild(el('div', { class: 'set-label', style: 'margin-top:12px', text: '电流调节（板 0x01 / 0xA6，小陈同款 40–120A 松手发送）' }));
+    var curBig = el('div', { style: 'font-size:30px;font-weight:300;line-height:1.2', text: (typeof cc.cur === 'number' ? cc.cur : 40) + ' A' });
+    var slider = el('input', { type: 'range', min: '40', max: '120', step: '1', value: String(clamp(typeof cc.cur === 'number' ? cc.cur : 40, 40, 120)), style: 'width:100%;margin-top:8px' });
+    function syncSlider() {
+      var v = clamp(typeof cc.cur === 'number' ? cc.cur : 40, 40, 120);
+      slider.value = String(v);
+      curBig.textContent = v + ' A';
+    }
+    slider.addEventListener('input', function () { curBig.textContent = slider.value + ' A'; });
+    var cfm = el('div', { style: 'display:none;margin-top:8px;padding:8px 10px;border:1px solid var(--warn);border-radius:10px;font-size:12px;line-height:1.55;color:var(--text);background:var(--card-2)' });
+    function hideCfm() { cfm.style.display = 'none'; cfm.innerHTML = ''; }
+    function askSend(orig, nv) {
+      cfm.style.display = 'block';
+      cfm.innerHTML = '<b>⚠ 即将写入 板 0x01 / 0xA6</b><br>电流 / 限流：<b>' + orig + ' A → ' + nv + ' A</b>' +
+        (nv > 120 ? '（超 120A 车端可能无回包）' : '') + '<br>· 原值会先备份到本机，可点「恢复原值」写回<br>· 请只在封闭场地、车辆静止时操作' +
+        '<div class="field" style="margin-top:8px;flex-wrap:wrap">' +
+        '<button class="btn primary" type="button" id="carCtlSend">确认发送</button>' +
+        '<button class="btn" type="button" id="carCtlCancel">取消</button></div>';
+      $('#carCtlSend', cfm).addEventListener('click', function () { hideCfm(); doWriteA6(orig, nv); });
+      $('#carCtlCancel', cfm).addEventListener('click', function () { hideCfm(); syncSlider(); say('已取消，未写入'); });
+    }
+    async function doWriteA6(orig, nv) {
+      if (!isConn()) { toast('连接已断开，请重新连接车辆'); return; }
+      var sv = state.session;
+      try {
+        if (!localStorage.getItem('xc.a6backup')) { localStorage.setItem('xc.a6backup', JSON.stringify({ val: orig, t: Date.now() })); }
+      } catch (e) { }
+      say('写入中…');
+      var msg = '【写入】板 0x01 / 0xA6：' + orig + ' → ' + nv + ' A\n';
+      try {
+        var wr = await sv.writeReg(1, 0xa6, nv, 2, 900);
+        msg += '写应答 status=' + wr.status + (wr.status === 0 || wr.status === 1 ? '（车端已确认）' : '（非 0/1，可能被拒绝）') + '\n';
+      } catch (e) {
+        msg += '写应答无回执（' + e.message + '）——以读回为准\n';
+      }
+      await sleepMs(250);
+      try {
+        var rb = await sv.readReg(1, 0xa6, 2, 700);
+        cc.cur = rb.value; curEl.textContent = fmt(cc.cur, 0, ' A');
+        syncDisParam(rb.value, rb.value === nv);
+        if (rb.value === nv) { msg += '读回 = ' + rb.value + ' A  ✔ 写入生效'; }
+        else if (rb.value === orig) { msg += '读回 = ' + rb.value + ' A  ✘ 仍是原值（未生效或被拒绝）'; }
+        else { msg += '读回 = ' + rb.value + ' A  ⚠ 与新旧值都不同'; }
+      } catch (e2) {
+        msg += '读回失败：' + e2.message;
+      }
+      say(msg);
+      syncSlider();
+      pushLog('车控 0xA6 写入：' + orig + ' → ' + nv + '，' + (msg.indexOf('✔') >= 0 ? '读回一致' : '读回未确认'));
+      toast(msg.indexOf('✔') >= 0 ? '写入生效，读回一致' : '读回未确认，请看结果文字', 3200);
+    }
+    slider.addEventListener('change', function () {
+      var nv = Number(slider.value);
+      if (!isConn()) { toast('请先连接车辆并完成认证'); syncSlider(); return; }
+      if (typeof cc.cur !== 'number') { toast('请先点「读放流」或「一键读全部」读出当前值'); syncSlider(); return; }
+      if (nv === cc.cur) { say('滑块值 ' + nv + ' A 与车上当前值相同，未发送'); return; }
+      if (Math.abs(nv - cc.cur) > 120) { toast('改动过大，已还原'); syncSlider(); return; }
+      askSend(cc.cur, nv);
+    });
+    async function restoreA6() {
+      if (!isConn()) { toast('请先连接车辆并完成认证'); return; }
+      var bk = null;
+      try { bk = JSON.parse(localStorage.getItem('xc.a6backup') || 'null'); } catch (e) { bk = null; }
+      if (!bk || typeof bk.val !== 'number') { toast('本机没有 0xA6 的备份（要先写入一次才会备份）'); return; }
+      var want = bk.val;
+      say('恢复原值中…');
+      var msg = '【恢复原值】板 0x01 / 0xA6 ← ' + want + ' A\n';
+      try { await state.session.writeReg(1, 0xa6, want, 2, 900); } catch (e) { msg += '写应答无回执（以读回为准）\n'; }
+      await sleepMs(280);
+      try {
+        var rb = await state.session.readReg(1, 0xa6, 2, 700);
+        cc.cur = rb.value; curEl.textContent = fmt(cc.cur, 0, ' A');
+        syncDisParam(rb.value, rb.value === want);
+        if (rb.value === want) { msg += '读回 = ' + rb.value + ' A  ✔ 已恢复'; try { localStorage.removeItem('xc.a6backup'); } catch (e) { } }
+        else { msg += '读回 = ' + rb.value + ' A  ✘ 未恢复'; }
+      } catch (e2) {
+        msg += '读回失败：' + e2.message;
+      }
+      say(msg); syncSlider();
+      pushLog('车控 0xA6 恢复原值：' + want + '，' + (msg.indexOf('✔') >= 0 ? '成功' : '未确认'));
+      toast(msg.indexOf('✔') >= 0 ? '已恢复原值' : '恢复未确认，请看结果文字', 3200);
+    }
+
+    card.appendChild(curBig);
+    card.appendChild(slider);
+    card.appendChild(el('div', { style: 'display:flex;justify-content:space-between;font-size:10px;color:var(--text-3)' },
+      el('span', { text: '40 A' }), el('span', { text: '120 A' })));
+    card.appendChild(el('div', { class: 'field', style: 'margin-top:8px;flex-wrap:wrap' },
+      el('button', { class: 'btn primary', type: 'button', text: '检测当前电流', onclick: readCur }),
+      el('button', { class: 'btn outline', type: 'button', text: '恢复原值', onclick: restoreA6 })
+    ));
+    card.appendChild(cfm);
+    card.appendChild(msgEl);
+    card.appendChild(el('p', { class: 'sub', style: 'margin:8px 0 0', text: '小陈里滑块是「松手自动发送」，这里为安全保留一次「确认发送」；写入前自动备份原值，写后立刻读回。写完请断电重启，再回来点「检测当前电流」看是否保存。' }));
   }
 
   // ---------- 模拟引擎 ----------
@@ -3947,7 +4140,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       card.appendChild(kv('控制器', m.ctrl));
       card.appendChild(kv('原厂限流',
         '母线 ' + m.bus + ' A' + (m.busEst ? '（估算）' : '') + ' · 相电流上限 ' + m.phase + ' A' + (m.phaseEst ? '（估算）' : '') +
-        ' · 建议上限：母线 ' + m.hard.bus + ' A / 相 ' + m.hard.phase + ' A'));
+        ' · 控制器最高放电（预设封顶）：母线 ' + m.hard.bus + ' A / 相 ' + m.hard.phase + ' A'));
       card.appendChild(kv('原厂极速',
         m.top + ' km/h' + (m.topEst ? '（估算）' : '') + ' · 极对数 ' + m.poles + (m.ebike ? ' · 新国标电自（法定 25 km/h）' : '')));
       var ul = m.unlock;
@@ -4052,7 +4245,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       '· 电自「解除限速后」按「原厂控制器 + 原厂电机 + 换高倍率/高压锂电（非原厂 48V 电池）」测算，来自网络实测与车主反馈，非官方数据；电自本身车速法定只有 25 km/h；\n' +
       '· 请逐项核对、分步小幅实测，车辆静止时操作；一切后果由使用者自行承担。\n' +
       '· 本工具只供个人研究测试，只准在赛道、封闭道路自行实验，自行上路后的责任与本人无关，再次强调！\n' +
-      '套用后需再点底部「写入 Flash*」才会写入车辆。';
+      '套用后点底部「写入 Flash*」：目前只有「母线限流（DIS 0x01/0xA6）」会真正写入车辆并读回校验；其余项为参考预设（暂无实车寄存器），不会写入车辆。';
     var go = await confirmDialog('套用「' + pre.label + '」预设', body, '确认套用', '取消');
     if (!go) { return; }
     ch.forEach(function (c) { setParam(c.id, c.to); });
@@ -4060,7 +4253,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     pushLog('已套用车型预设：' + m.name + ' · ' + pre.label + '（' + ch.length + ' 项改动）', 'ok');
     renderSection('model');
     refreshSync();
-    toast('已套用「' + pre.label + '」' + ch.length + ' 项改动：请核对后点「写入 Flash*」生效', 3600);
+    toast('已套用「' + pre.label + '」' + ch.length + ' 项改动：点「写入 Flash*」写入实车限流（DIS 0x01/0xA6），其余项仅本机参考', 4200);
   }
 
   // ============================================================
@@ -4469,11 +4662,14 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     });
     if (id === 'sample') { renderSampleCard(card); return; }
     if (id === 'live') { renderLiveCard(card); return; }
+    if (id === 'carctl') { renderCarCtlCard(card); return; }
     if (id === 'model') { renderModelCard(card); return; }
     if (id === 'gear') { renderGearCard(card); return; }
     if (id === 'throttle') { renderThrottleCard(card); return; }
     if (id === 'battery') { renderBatteryCard(card); return; }
     if (id === 'regen') { renderRegenCard(card); return; }
+    if (id === 'speed') { renderSpeedCard(card); return; }
+    if (id === 'dis') { renderDisCard(card); return; }
     card.innerHTML = '';
     var list = XP.params.filter(function (p) { return p.group === id; });
     list.forEach(function (p) { card.appendChild(createRow(p)); });
@@ -4511,24 +4707,9 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     updateLiveTiles();
   }
 
-  // ---------- 第 1 页：监控（车型 + 采样；连接在全局顶部条，实时数据在悬浮窗） ----------
+  // ---------- 第 1 页：监控（只剩车型信息；车控页已移除） ----------
   function renderMonitorPage(content) {
-    // 顶部左右切换键：车型识别与电流推荐 | 电机采样
-    var seg = el('div', { class: 'monitor-seg', role: 'tablist' });
-    [
-      { id: 'model', label: '车型识别与电流推荐' },
-      { id: 'sample', label: '电机采样' }
-    ].forEach(function (t) {
-      seg.appendChild(el('button', {
-        class: 'mseg' + (state.monitorTab === t.id ? ' sel' : ''), type: 'button', role: 'tab',
-        'aria-selected': state.monitorTab === t.id ? 'true' : 'false',
-        onclick: function () { if (state.monitorTab === t.id) { return; } state.monitorTab = t.id; renderAll(); }
-      }, el('span', { text: t.label })));
-    });
-    content.appendChild(seg);
-
-    // 只显示当前选中的子页（不可折叠，始终展开）
-    var id = state.monitorTab;
+    var id = 'model';
     var sec = XP.SECTIONS.filter(function (s) { return s.id === id; })[0];
     if (!sec) { return; }
     var card = el('div', { class: 'card' });
@@ -4541,14 +4722,221 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     renderSection(id);
   }
 
-  // ---------- 第 2 页：参数（顶部 3 按钮：电机 / 动能回收 / 电池计量） ----------
+  // 参数页「电流 / 限速」顶部：车辆实时数据窗口（电量 / 电压 / 电流 / 功率 / 车速）
+  // 数据由后台实时轮询（DIS 0x01 + 控制器 0x02）写入 state.live，再经 updateLiveTiles 刷新
+  function buildLiveWindow() {
+    var wrap = el('div', { class: 'live-window', style: 'margin:0 0 12px' });
+    var head = el('div', { style: 'display:flex;align-items:center;gap:8px;margin-bottom:8px' },
+      el('b', { style: 'font-size:13px', text: '车辆实时数据' }),
+      el('span', { id: 'liveWinState', class: 'sub', style: 'margin-left:auto;font-size:11px', text: '' })
+    );
+    wrap.appendChild(head);
+
+    var grid = el('div', { class: 'tiles c3', style: 'grid-template-columns:repeat(3,1fr)' });
+    var defs = [
+      { key: 'soc', k: '电量', u: '%' },
+      { key: 'volt', k: '电压', u: 'V' },
+      { key: 'busI', k: '电流', u: 'A' },
+      { key: 'power', k: '功率', u: 'W' },
+      { key: 'speed', k: '车速', u: 'km/h' }
+    ];
+    state.liveTileEls = state.liveTileEls || {};
+    defs.forEach(function (d) {
+      var v = el('span', { class: 'num', text: '--' });
+      var tile = el('div', { class: 'tile live-tile' },
+        el('div', { class: 'k', text: d.k }),
+        el('div', { class: 'v' }, v, el('small', { text: ' ' + d.u }))
+      );
+      state.liveTileEls[d.key] = { val: v, tile: tile };
+      grid.appendChild(tile);
+    });
+    wrap.appendChild(grid);
+
+    var status = el('div', { id: 'liveWinHint', class: 'sub', style: 'margin:8px 0 0;font-size:11px' });
+    function hint() {
+      if (state.mode !== 'ble' || !state.session || !state.session.paired) { status.textContent = '未连接车辆 · 连接后自动刷新'; return; }
+      if (state.liveFrom === 'ble') { status.textContent = '实车读取中 · 约每 1.4 秒自动刷新（DIS 0x01 + 控制器 0x02）'; return; }
+      if (state.liveFrom === 'sim') { status.textContent = '车端未返回实时数据，暂时无法显示'; return; }
+      status.textContent = '正在读取实时数据…';
+    }
+    hint();
+    wrap.appendChild(status);
+
+    wrap.appendChild(el('div', { class: 'field', style: 'margin-top:8px' },
+      el('button', { class: 'btn', type: 'button', text: '立即刷新', onclick: async function () {
+        if (state.mode !== 'ble' || !state.session || !state.session.paired) { toast('请先连接车辆并完成认证'); return; }
+        await pollLiveOnce();
+        hint();
+      } })
+    ));
+    return wrap;
+  }
+
+  // 限流 DIS 分区：实时数据窗口 + 母线限流滑杆
+  function renderDisCard(card) {
+    card.innerHTML = '';
+    card.appendChild(buildLiveWindow());
+    var p = XP.byId.disLimit;
+    if (p) { card.appendChild(createRow(p)); }
+    updateLiveTiles();
+  }
+
+  // ============================================================
+  // 控制器限速（板 0x02）—— 参照 N 系三层限速方案（自第三方工具截图整理，待实车逐项确认）
+  // 0x09 固件绝对上限（只读）→ 0x31 档位最高速（15–140，可写）→ 0x53 限速锁（可写）
+  // 车辆参数：0x48 额定最高速 ×0.1、0x93 限速（整数 km/h）
+  // 写入前备份原值到 xc.b2backup（与 ⑥ 共用）→ 写 → 读回校验；可一键恢复
+  // ============================================================
+  var SPEED_REGS = [
+    { reg: 0x09, name: '固件绝对上限', unit: 'km/h', dec: 0, ro: true, hint: '只读：固件写死的绝对上限，写它无效' },
+    { reg: 0x31, name: '档位最高速', unit: 'km/h', dec: 0, min: 15, max: 140, hint: '可写：档位最高速（整数 15–140 km/h）' },
+    { reg: 0x53, name: '限速锁', unit: '', dec: 0, hint: '可写：限速锁（常见 0/1）；若读到大数（如 13412）更像轮周长，本车此地址含义待确认，别乱写' },
+    { reg: 0x48, name: '额定最高速', unit: 'km/h', dec: 1, hint: '可写：×0.1 存储（52.0 km/h → 原始 520）' },
+    { reg: 0x93, name: '限速', unit: 'km/h', dec: 0, hint: '可写：总限速，整数 km/h（第三方工具示例 65）' }
+  ];
+  var speedCache = {};
+  function renderSpeedCard(card) {
+    card.innerHTML = '';
+    var conn = state.mode === 'ble' && state.session && state.session.paired;
+    function h2(x) { return ('0' + (x & 0xff).toString(16).toUpperCase()).slice(-2); }
+    function disp(def, raw) {
+      if (typeof raw !== 'number') { return '—'; }
+      return def.dec > 0 ? String(roundTo(raw / Math.pow(10, def.dec), def.dec)) : String(raw);
+    }
+    var outEl = el('div', { id: 'speedOut', style: 'margin-top:6px;font-family:monospace;font-size:11px;line-height:1.55;white-space:pre-wrap;color:var(--text-2);min-height:18px' });
+    card.appendChild(el('p', { class: 'sub', style: 'margin:0 0 6px;font-size:11px;line-height:1.5',
+      text: '三层限速：0x09 固件绝对上限（只读）→ 0x31 档位最高速（15–140）→ 0x53 限速锁；另 0x48 额定最高速(×0.1)、0x93 限速(整数 km/h)。写入前自动备份原值（xc.b2backup，与⑥共用），写后读回校验；改完断电重启生效。' }));
+    var rowsOut = el('div', { id: 'speedRows' });
+    card.appendChild(rowsOut);
+    card.appendChild(outEl);
+    var refs = {};
+    function setVal(def, raw) {
+      speedCache[def.reg] = (typeof raw === 'number') ? raw : null;
+      var r = refs[def.reg]; if (!r) { return; }
+      r.val.textContent = typeof raw === 'number' ? (disp(def, raw) + (def.unit ? ' ' + def.unit : '')) : '无应答';
+    }
+    SPEED_REGS.forEach(function (def) {
+      var valEl = el('span', { style: 'font-family:monospace;font-weight:700', text: conn ? '读取中…' : '未连接' });
+      var rowMain = el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap' },
+        el('b', { text: '0x' + h2(def.reg) + ' · ' + def.name }),
+        el('span', { style: 'margin-left:auto;font-size:12px' }, el('span', { class: 'sub', text: '当前 ' }), valEl)
+      );
+      var wrap = el('div', { style: 'padding:7px 9px;margin-bottom:6px;border:1px solid var(--line);border-radius:10px;background:var(--card-2)' },
+        rowMain,
+        el('div', { class: 'sub', style: 'margin:3px 0 0;font-size:11px;line-height:1.45', text: def.hint })
+      );
+      if (!def.ro) {
+        var inp = el('input', { type: 'text', inputmode: def.dec > 0 ? 'decimal' : 'numeric', placeholder: '输入新值', style: 'width:110px' });
+        var btn = el('button', { class: 'btn primary', type: 'button', text: '写入并读回', style: 'flex:1' });
+        btn.addEventListener('click', function () { askWrite(def, inp); });
+        wrap.appendChild(el('div', { class: 'field', style: 'margin-top:6px;flex-wrap:wrap' }, inp, btn));
+        refs[def.reg] = { val: valEl, inp: inp };
+      } else { refs[def.reg] = { val: valEl }; }
+      rowsOut.appendChild(wrap);
+    });
+    card.appendChild(el('div', { class: 'field', style: 'margin-top:4px;flex-wrap:wrap' },
+      el('button', { class: 'btn', type: 'button', text: '读取全部（0x02）', style: 'flex:1', onclick: readSpeedAll }),
+      el('button', { class: 'btn outline', type: 'button', text: '恢复本页备份原值', style: 'flex:1', onclick: restoreBak })
+    ));
+
+    async function readSpeedAll() {
+      var sv = state.session;
+      if (!sv || !sv.paired) {
+        outEl.textContent = '未连接车辆：先点顶部「连接车辆」完成认证，再点「读取全部（0x02）」';
+        SPEED_REGS.forEach(function (d) { refs[d.reg].val.textContent = '未连接'; });
+        return;
+      }
+      outEl.textContent = '读取板 0x02 寄存器中…';
+      var got = [];
+      for (var i = 0; i < SPEED_REGS.length; i++) {
+        var def = SPEED_REGS[i], raw = null;
+        try { var r = await sv.readReg(2, def.reg, 2, 700); raw = r.value; } catch (e) { raw = null; }
+        setVal(def, raw);
+        got.push('0x' + h2(def.reg) + '=' + (typeof raw === 'number' ? disp(def, raw) : '无应答'));
+      }
+      outEl.textContent = '读数：' + got.join('  ');
+      pushLog('控制器限速读取：' + got.join('，'));
+    }
+    async function doWrite(def, raw) {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var cur = speedCache[def.reg];
+      var bk = b2BkLoad();
+      if (typeof cur === 'number' && bk[def.reg] === undefined) { bk[def.reg] = cur; b2BkSave(bk); }
+      outEl.textContent = '写入中…';
+      var msg = '【写入】板 0x02 / 0x' + h2(def.reg) + '（' + def.name + '）：' + (typeof cur === 'number' ? disp(def, cur) : '?') + ' → ' + disp(def, raw) + '（raw ' + raw + '）\n';
+      try {
+        var wr = await sv.writeReg(2, def.reg, raw, 2, 900);
+        msg += '写应答 status=' + wr.status + (wr.status === 0 || wr.status === 1 ? '（车端已确认）' : '（非 0/1，可能被拒绝）') + '\n';
+      } catch (e) { msg += '写应答无回执（' + e.message + '）——以读回为准\n'; }
+      await sleepMs(260);
+      try {
+        var rb = await sv.readReg(2, def.reg, 2, 700);
+        setVal(def, rb.value);
+        if (rb.value === raw) { msg += '读回 = ' + rb.value + ' ✔ 写入生效（请断电重启后测车）'; }
+        else if (rb.value === cur) { msg += '读回 = ' + rb.value + ' ✘ 仍是原值（未生效或被拒绝）'; }
+        else { msg += '读回 = ' + rb.value + ' ⚠ 与新旧值都不同'; }
+      } catch (e2) { msg += '读回失败：' + e2.message; }
+      outEl.textContent = msg;
+      pushLog('控制器限速写入：0x' + h2(def.reg) + ' → ' + raw + '，' + (msg.indexOf('✔') >= 0 ? '读回一致' : '读回未确认'));
+      toast(msg.indexOf('✔') >= 0 ? '写入生效，读回一致；断电重启生效' : '读回未确认，请看结果文字', 3600);
+    }
+    function askWrite(def, inp) {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('请先连接车辆并完成认证'); return; }
+      var cur = speedCache[def.reg];
+      if (typeof cur !== 'number') { toast('当前值未读到，先点「读取全部（0x02）」'); return; }
+      var txt = String(inp.value || '').replace(/[^0-9.\-]/g, '');
+      var nv = Number(txt);
+      if (!txt || isNaN(nv)) { toast('请输入新值'); return; }
+      var raw = Math.round(nv * Math.pow(10, def.dec || 0));
+      if (raw < 0 || raw > 65535) { toast('超出范围（0–65535）'); return; }
+      if (typeof def.min === 'number' && raw < def.min) { toast(def.name + ' 建议 ' + def.min + '–' + def.max + ' ' + (def.unit || '')); return; }
+      if (typeof def.max === 'number' && raw > def.max) { toast(def.name + ' 建议 ' + def.min + '–' + def.max + ' ' + (def.unit || '')); return; }
+      if (raw === cur) { toast('新值与当前值相同'); return; }
+      confirmDialog('写入控制器 0x' + h2(def.reg) + ' · ' + def.name,
+        '板 0x02 / 0x' + h2(def.reg) + '：<b>' + disp(def, cur) + ' → ' + disp(def, raw) + '</b>' + (def.unit ? ' ' + def.unit : '') + '（raw ' + raw + '）<br><br>' +
+        '· 原值先备份本机（xc.b2backup，可「恢复本页备份原值」）<br>· 写后自动读回校验；断电重启生效<br>· 该地址含义为待实车确认；只在封闭场地/后轮离地测试，安全自负',
+        '确认写入', '取消').then(function (ok) { if (ok) { doWrite(def, raw); } });
+    }
+    async function restoreBak() {
+      var sv = state.session; if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var bk = b2BkLoad(); var regs = Object.keys(bk).map(Number);
+      if (!regs.length) { toast('本机没有板 0x02 的备份'); return; }
+      var lines = ['【恢复原值】板 0x02'];
+      for (var i = 0; i < regs.length; i++) {
+        var reg = regs[i], want = bk[reg], noAck = false;
+        try { await sv.writeReg(2, reg, want, 2, 700); } catch (e) { noAck = true; }
+        await sleepMs(260);
+        var line = '0x' + h2(reg) + ' ← ' + want + '：';
+        try {
+          var rb = await sv.readReg(2, reg, 2, 700);
+          if (rb.value === want) {
+            line += '读回 ' + rb.value + ' ✔ 已恢复' + (noAck ? '（写无回执）' : '');
+            delete bk[reg];
+            var d = SPEED_REGS.filter(function (x) { return x.reg === reg; })[0];
+            if (d && refs[reg]) { setVal(d, want); }
+          } else { line += '读回 ' + rb.value + ' ✘ 未恢复'; }
+        } catch (e2) { line += '读回失败：' + e2.message; }
+        lines.push(line);
+      }
+      b2BkSave(bk);
+      outEl.textContent = lines.join('\n');
+      toast(Object.keys(bk).length ? '部分地址未恢复，请看结果' : '已全部恢复原值，请断电重启', 3200);
+    }
+    if (conn) { readSpeedAll(); } else {
+      outEl.textContent = '未连接车辆：先点顶部「连接车辆」完成认证，再点「读取全部（0x02）」';
+    }
+  }
+
+  // ---------- 第 2 页：参数（顶部 2 按钮：电流 / 限速、电池计量模块；只保留能写车的项） ----------
   var PARAM_TABS = [
-    { id: 'motor', label: '电机', sub: '电流 / 档位 / 油门 / 限速' },
-    { id: 'regen', label: '动能回收', sub: '回收模式 / 强度' },
-    { id: 'battery', label: '电池计量模块', sub: '容量 / SOC / 算法' }
+    { id: 'motor', label: '电流 / 限速', sub: '限流 0xA6 · 控制器限速' },
+    { id: 'battery', label: '电池计量模块', sub: '容量 / SOC' }
   ];
   function renderParamPage(content) {
-    // 顶部 3 个板块按钮
+    if (state.paramTab !== 'motor' && state.paramTab !== 'battery') { state.paramTab = 'motor'; }
+    // 顶部板块按钮
     var tabs = el('div', { class: 'ptabs', role: 'tablist' });
     PARAM_TABS.forEach(function (t) {
       tabs.appendChild(el('button', {
@@ -4564,8 +4952,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
 
     // 当前板块的内容分组（全宽显示）
     var groups = {
-      motor: ['gear', 'throttle', 'limit', 'fw'],
-      regen: ['regen', 'brake'],
+      motor: ['dis', 'speed'],
       battery: ['battery']
     }[state.paramTab];
     groups.forEach(function (id) {
@@ -4717,8 +5104,11 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     return sheet;
   }
   function closeModal() {
+    var wasMon = !!state.monB2;
+    state.monB2 = false;
     $('#scrim').classList.remove('show', 'center');
     modalOpen = false;
+    if (wasMon && state.mode === 'ble' && state.session && state.session.paired) { startLivePoll(); }
   }
   function confirmDialog(title, desc, okText, cancelText) {
     return new Promise(function (resolve) {
@@ -4758,17 +5148,21 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       '    <button id="btnRegSave" class="btn primary" type="button" style="flex:1">保存并重读</button>' +
       '    <button id="btnRegReset" class="btn" type="button" style="flex:1">恢复默认</button>' +
       '  </div>' +
-      '  <p class="sub" style="margin:8px 0 0">默认映射：板 0x20，参数从 0x0200 起按界面顺序编号（u16 小端，×10^小数位）。实车读写异常时在此校准。</p>' +
+      '  <p class="sub" style="margin:8px 0 0">默认映射：板 0x20，参数从 0x0200 起按界面顺序编号（u16 小端，×10^小数位）。仅对未标定实车寄存器的参考预设生效；「母线限流 DIS 0x01/0xA6」走固定实车地址，不受此映射影响。</p>' +
       '</div>' +
       '<div class="set-group">' +
       '  <div class="set-label">逆向探测 <small>连车后扫寄存器 / 静止↔动作对比</small></div>' +
       '  <div class="field" style="margin-top:4px;flex-wrap:wrap">' +
       '    <select id="inpScanBoard" style="flex:1;min-width:120px">' +
       '      <option value="1">板 0x01 · DIS 仪表</option>' +
+      '      <option value="2">板 0x02 · 控制器候选</option>' +
       '      <option value="16">板 0x10 · BFG 电池计量</option>' +
+      '      <option value="4">板 0x04 · BLE 芯片</option>' +
+      '      <option value="9">板 0x09 · 在线板</option>' +
+      '      <option value="19">板 0x13 · 在线板</option>' +
+      '      <option value="20">板 0x14 · 在线板</option>' +
       '      <option value="35">板 0x23 · TFT 屏幕</option>' +
       '      <option value="32">板 0x20 · ESC(旧猜)</option>' +
-      '      <option value="4">板 0x04 · BLE 芯片</option>' +
       '    </select>' +
       '    <input id="inpScanStart" type="text" value="0" placeholder="起(hex)" style="width:62px">' +
       '    <input id="inpScanEnd" type="text" value="FF" placeholder="止(hex)" style="width:62px">' +
@@ -4779,11 +5173,22 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       '    <button id="btnSnapB" class="btn" type="button" style="flex:1">② 动作对比</button>' +
       '  </div>' +
       '  <div class="scan-out" id="scanOut" style="margin-top:8px;font-size:11px;color:var(--text-2);line-height:1.5;max-height:170px;overflow:auto;font-family:monospace;white-space:pre-wrap"></div>' +
-      '  <div class="field" style="margin-top:6px">' +
+      '  <div class="field" style="margin-top:6px;flex-wrap:wrap">' +
       '    <button id="btnScanDiag" class="btn" type="button" style="flex:1">③ 诊断命令</button>' +
+      '    <button id="btnScanBoards" class="btn" type="button" style="flex:1">④ 探测在线板</button>' +
+      '  </div>' +
+      '  <div class="field" style="margin-top:6px">' +
+      '    <button id="btnMonB2" class="btn primary" type="button" style="flex:1">⑤ 板 0x02 实时监视</button>' +
+      '    <button id="btnB2Table" class="btn" type="button" style="flex:1">⑥ 参数表读写验证</button>' +
+      '  </div>' +
+      '  <div class="field" style="margin-top:6px">' +
+      '    <button id="btnDisA6" class="btn primary" type="button" style="flex:1">⑦ 限流写入（DIS 0x01/0xA6）</button>' +
+      '    <button id="btnDisRW" class="btn" type="button" style="flex:1">⑧ DIS 0x01 全量读写</button>' +
+      '  </div>' +
+      '  <div class="field" style="margin-top:6px">' +
       '    <button id="btnScanCopy" class="btn outline" type="button" style="flex:1">复制结果</button>' +
       '  </div>' +
-      '  <p class="sub" style="margin:6px 0 0">① 先点「扫描」看 DIS 板哪些地址有应答；② 点「静止快照」记录静止数值；③ 把后轮离地（注意安全），点「动作对比」并拧转把，3 秒后自动读取并列出<b>数值发生变化的地址</b>——变化的就是车速 / 功率 / 电流 / 转速 / 温度等实时量候选。把结果复制发我分析。</p>' +
+      '  <p class="sub" style="margin:6px 0 0">① 先点「扫描」看 DIS 板哪些地址有应答；② 点「静止快照」记录静止数值；③ 把后轮离地（注意安全），点「动作对比」并拧转把，3 秒后自动读取并列出<b>数值发生变化的地址</b>——变化的就是车速 / 功率 / 电流 / 转速 / 温度等实时量候选。把结果复制发我分析。<br>⑥ 读出 0x22–0x2B / 0x3A–0x43 两组等差表，单地址小步写入并读回校验，写入前自动备份原值（<b>会真实写控制器，有风险</b>）。<br>⑦ 限流寄存器：<b>板 0x01 / 0xA6 = 电流(A)</b>；读出全部相关寄存器并支持写入 0xA6（写入前备份、写后读回、可恢复；<b>有风险</b>）。<br>⑧ 把 板 0x01（DIS）0x00–0xFF <b>全部有应答的寄存器</b>读出来，任选一个写入并读回；写前自动备份原值，可一键全部恢复（<b>有风险</b>）。</p>' +
       '</div>' +
       '<div class="set-group">' +
       '  <div class="set-label">调试日志</div>' +
@@ -4918,6 +5323,26 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       if (!probeReady()) { return; }
       scanDiag($('#scanOut', sheet));
     });
+    $('#btnScanBoards', sheet).addEventListener('click', function () {
+      if (!probeReady()) { return; }
+      scanBoards($('#scanOut', sheet));
+    });
+    $('#btnMonB2', sheet).addEventListener('click', function () {
+      if (!probeReady()) { return; }
+      openBoard2Monitor();
+    });
+    $('#btnB2Table', sheet).addEventListener('click', function () {
+      if (!probeReady()) { return; }
+      openBoard2Table();
+    });
+    $('#btnDisA6', sheet).addEventListener('click', function () {
+      if (!probeReady()) { return; }
+      openDisA6Panel();
+    });
+    $('#btnDisRW', sheet).addEventListener('click', function () {
+      if (!probeReady()) { return; }
+      openDisRW();
+    });
     $('#btnScanCopy', sheet).addEventListener('click', function () {
       var out = $('#scanOut', sheet);
       if (!out || !out.textContent.trim()) { toast('还没有探测结果'); return; }
@@ -5013,14 +5438,19 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       0xf1: '灯条', 0xf2: '油门灯设置', 0xf3: '油门输入',
       0xf4: '功率快照', 0xf5: '功率峰值', 0xf7: '显示能力'
     };
-    var lines = ['【0x70 诊断命令探测】明文帧 · 只读'];
+    var lines = ['【0x70 诊断命令探测】加密帧 · 只读'];
     var got = 0;
     for (var i = 0xf0; i <= 0xff; i++) {
       if (state.session !== s || !s.paired) { break; }
       try {
-        var r = await s.readDiag(i, 220);
+        var r = await s.readDiag(i, 400);
         got++;
-        lines.push('  0x' + i.toString(16).toUpperCase() + (names[i] ? ' ' + names[i] : '') + ': ' + XProto.bytesToHex(r.raw));
+        var line = '  0x' + i.toString(16).toUpperCase() + (names[i] ? ' ' + names[i] : '') + ': ' + XProto.bytesToHex(r.raw);
+        if (i === 0xf4 && r.raw.length >= 15) {
+          var s16 = function (off) { var v = r.raw[off] | (r.raw[off + 1] << 8); return v > 32767 ? v - 65536 : v; };
+          line += '  [flags=' + r.raw[8] + ' normalized=' + s16(9) + ' raw=' + s16(11) + ' divisor=' + s16(13) + ']';
+        }
+        lines.push(line);
         if (outEl) { outEl.textContent = lines.join('\n'); outEl.scrollTop = outEl.scrollHeight; }
       } catch (e) { /* 无应答 */ }
     }
@@ -5028,6 +5458,1048 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     if (outEl) { outEl.textContent = lines.join('\n'); outEl.scrollTop = outEl.scrollHeight; }
     pushLog('诊断命令探测：' + got + ' / 16 个索引有应答');
     toast('诊断命令探测完成：' + got + ' 个索引有应答');
+  }
+
+  // 板号探测：遍历 0x00–0x3F，读 0x00 / 0x26，定位这台车有哪些在线板
+  async function scanBoards(outEl) {
+    var s = state.session;
+    var lines = ['【在线板号探测】0x00–0x3F，读 0x00 / 0x26'];
+    var online = [];
+    for (var b = 0; b <= 0x3f; b++) {
+      if (state.session !== s || !s.paired) { break; }
+      var vals = [];
+      var regs = [0x00, 0x26];
+      for (var j = 0; j < regs.length; j++) {
+        try {
+          var x = await s.readReg(b, regs[j], 2, 120);
+          vals.push(hexReg(regs[j]) + '=' + x.value);
+        } catch (e) { }
+      }
+      if (vals.length) {
+        online.push(b);
+        lines.push('  板 0x' + ('0' + b.toString(16).toUpperCase()).slice(-2) + '：' + vals.join('  '));
+        if (outEl) { outEl.textContent = lines.join('\n'); outEl.scrollTop = outEl.scrollHeight; }
+      }
+    }
+    lines.push('— 完成：' + online.length + ' 个板有应答' +
+      (online.length ? '（' + online.map(function (b) { return '0x' + b.toString(16).toUpperCase(); }).join(', ') + '）' : '') + ' —');
+    if (outEl) { outEl.textContent = lines.join('\n'); }
+    // 把探测到的在线板号自动加入下拉，方便直接切换扫描
+    var sel = $('#inpScanBoard');
+    if (sel && online.length) {
+      online.forEach(function (b) {
+        var exists = false;
+        for (var k = 0; k < sel.options.length; k++) {
+          if (Number(sel.options[k].value) === b) { exists = true; break; }
+        }
+        if (!exists) {
+          var op = el('option', { value: String(b), text: '板 0x' + ('0' + b.toString(16).toUpperCase()).slice(-2) + ' · 在线' });
+          sel.appendChild(op);
+        }
+      });
+    }
+    pushLog('在线板号探测：' + online.map(function (b) { return '0x' + b.toString(16).toUpperCase(); }).join(', '));
+    toast('在线板探测完成：' + online.length + ' 个板');
+  }
+
+  // 板 0x02 实时监视：连续读取 0x80–0x90，方便边拧转把边看数值跳变
+  async function openBoard2Monitor() {
+    var regs = [];
+    for (var r = 0x80; r <= 0x90; r++) { regs.push(r); }
+    var recRegs = [0x89, 0x8a, 0x8e, 0x90]; // 高速录制只采关键 4 个地址
+    stopLivePoll();
+    state.monB2 = true;
+    var sheet = showModal(
+      '<h2>板 0x02 实时监视</h2>' +
+      '<p class="sub">点「录 6 秒」后去捏刹车拧转把（后轮着地），自动记录带载数值峰值，不用同框拍照。关闭后自动恢复实时数据轮询。</p>' +
+      '<div id="b2MonGrid" class="b2-mon" style="font-family:monospace;font-size:12px;line-height:1.7"></div>' +
+      '<div id="b2RecOut" style="margin-top:8px;font-family:monospace;font-size:11px;line-height:1.5;white-space:pre-wrap;color:var(--ok)"></div>' +
+      '<div class="sheet-actions" style="flex-wrap:wrap">' +
+      '  <button class="btn primary" id="btnB2Rec" type="button" style="flex:1">录 6 秒</button>' +
+      '  <button class="btn" id="btnB2RecCopy" type="button" style="flex:1">复制录制</button>' +
+      '  <button class="btn outline" id="btnB2Close" type="button" style="flex:1">关闭</button>' +
+      '</div>'
+    );
+    $('#btnB2Close', sheet).addEventListener('click', closeModal);
+    $('#btnB2RecCopy', sheet).addEventListener('click', function () {
+      var t = state.b2RecText || $('#b2RecOut', sheet).textContent;
+      if (!t) { toast('还没有录制结果'); return; }
+      copyText(t);
+    });
+    $('#btnB2Rec', sheet).addEventListener('click', function () {
+      state.b2RecUntil = Date.now() + 6000;
+      state.b2Samples = [];
+      state.b2RecText = '';
+      var out = $('#b2RecOut', sheet);
+      if (out) { out.textContent = '录制中 6 秒…请现在捏刹车拧转把'; }
+      toast('开始录制 6 秒：现在去捏刹车拧转把');
+    });
+    var s = state.session;
+    while (state.monB2 && modalOpen && state.session === s && s.paired) {
+      var box = $('#b2MonGrid', sheet);
+      if (!box) { break; }
+      var recording = !!(state.b2RecUntil && Date.now() < state.b2RecUntil);
+      var readList = recording ? recRegs : regs;
+      var lines = [], snap = {};
+      for (var i = 0; i < readList.length; i++) {
+        var reg = readList[i];
+        var txt = '等待…';
+        try {
+          var x = await s.readReg(2, reg, 2, 160);
+          txt = x.value + '  (0x' + x.value.toString(16).toUpperCase() + ')';
+          snap[reg] = x.value;
+        } catch (e) { txt = '—'; }
+        lines.push('0x' + ('0' + reg.toString(16).toUpperCase()).slice(-2) + ' = ' + txt);
+        if (!state.monB2 || !modalOpen) { break; }
+      }
+      if (state.monB2 && modalOpen) {
+        box.innerHTML = lines.map(function (l) { return '<div>' + l + '</div>'; }).join('');
+      }
+      if (state.b2RecUntil) {
+        if (Date.now() < state.b2RecUntil) {
+          state.b2Samples.push(snap);
+        } else {
+          state.b2RecUntil = 0;
+          if (state.b2Samples.length) {
+            var rows = ['【板 0x02 高速录制】' + state.b2Samples.length + ' 轮（0x89/0x8A/0x8E/0x90）'];
+            recRegs.forEach(function (reg) {
+              var vals = state.b2Samples.map(function (q) { return q[reg]; }).filter(function (v) { return typeof v === 'number'; });
+              if (!vals.length) { return; }
+              rows.push('0x' + ('0' + reg.toString(16).toUpperCase()).slice(-2) +
+                '  min=' + Math.min.apply(null, vals) + '  max=' + Math.max.apply(null, vals) +
+                '  首=' + vals[0] + '  末=' + vals[vals.length - 1]);
+              rows.push('   曲线: ' + vals.join(', '));
+            });
+            var txt = rows.join('\n');
+            state.b2RecText = txt;
+            var rout = $('#b2RecOut', sheet);
+            if (rout) { rout.textContent = txt; }
+            pushLog('高速录制完成：' + state.b2Samples.length + ' 轮');
+            toast('录制完成，点「复制录制」发我');
+          }
+        }
+      }
+      await sleepMs(recording ? 60 : 300);
+    }
+  }
+
+  // 板 0x02 参数表读写验证：读出等差参数表 → 单地址小步写入 → 立刻读回校验 → 可一键恢复原值
+  async function openBoard2Table() {
+    stopLivePoll();
+    state.monB2 = true; // 复用「关闭弹层后自动恢复实时轮询」的逻辑
+    var pageRegs = [];
+    // 候选低区：0x09=52（疑限速 km/h，与 M385C 极速 52 一致）、0x10/0x17/0x1D 未定性
+    [0x09, 0x10, 0x17, 0x1d].forEach(function (rx) { pageRegs.push(rx); });
+    for (var r = 0x20; r <= 0x2f; r++) { pageRegs.push(r); }
+    for (var r2 = 0x38; r2 <= 0x48; r2++) { pageRegs.push(r2); }
+    for (var r2b = 0x50; r2b <= 0x5f; r2b++) { pageRegs.push(r2b); }
+    var writeRegs = [];
+    for (var r3 = 0x22; r3 <= 0x2b; r3++) { writeRegs.push(r3); }
+    for (var r4 = 0x3a; r4 <= 0x43; r4++) { writeRegs.push(r4); }
+    // 候选：0x09 限速/转速候选；0x10/0x17/0x1D 未定性；0x2C=40 疑母线限流；0x44/0x52–0x5B 未定性
+    [0x09, 0x10, 0x17, 0x1d, 0x2c, 0x44, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b].forEach(function (rx) { writeRegs.push(rx); });
+    var sheet = showModal(
+      '<h2>板 0x02 参数表 · 写入验证</h2>' +
+      '<p class="sub">先读出三块参数区（0x20–0x2F / 0x38–0x48 / 0x50–0x5F）。单地址写入每次只改一个地址；整表写入把第一张表 0x22–0x2B 或第二张表 0x3A–0x43 十个地址一起改（只允许往低）。写入前自动把原值备份到本机，写完立刻读回校验，可随时恢复。</p>' +
+      '<div id="b2TabOut" style="font-family:monospace;font-size:11px;line-height:1.55;white-space:pre-wrap;color:var(--text-2);max-height:150px;overflow:auto">读取中…</div>' +
+      '<div class="set-group" style="margin-top:8px">' +
+      '  <div class="set-label">单地址写入 <small>幅度 ±2000；可选 0x22–0x2B / 0x3A–0x43 / 0x09（限速候选，M385C=52）/ 0x10 / 0x17 / 0x1D / 0x2C / 0x44 / 0x52–0x5B</small></div>' +
+      '  <div class="field" style="margin-top:4px;flex-wrap:wrap">' +
+      '    <select id="b2RegSel" style="flex:1;min-width:150px"></select>' +
+      '    <input id="b2NewVal" type="text" inputmode="numeric" placeholder="新值" style="width:88px">' +
+      '  </div>' +
+      '  <div class="field" style="margin-top:6px;flex-wrap:wrap">' +
+      '    <button id="btnB2Minus10" class="btn" type="button" style="flex:1">原值−10</button>' +
+      '    <button id="btnB2Minus400" class="btn" type="button" style="flex:1">原值−400</button>' +
+      '    <button id="btnB2Plus10" class="btn" type="button" style="flex:1">原值+10</button>' +
+      '  </div>' +
+      '  <div class="field" style="margin-top:6px;flex-wrap:wrap">' +
+      '    <button id="btnB2Write" class="btn primary" type="button" style="flex:1">写入并读回</button>' +
+      '    <button id="btnB2Restore" class="btn outline" type="button" style="flex:1">恢复全部原值</button>' +
+      '  </div>' +
+      '  <div class="set-label">整表写入 <small>0x22–0x2B 或 0x3A–0x43 十个一起改（只许往低）</small></div>' +
+      '  <div class="field" style="margin-top:4px;flex-wrap:wrap">' +
+      '    <input id="b2AllVal" type="text" inputmode="numeric" placeholder="如 1000" style="flex:1;min-width:90px">' +
+      '    <button id="btnB2AllWrite" class="btn primary" type="button" style="flex:1">写第一张表 0x22–0x2B</button>' +
+      '  </div>' +
+      '  <div class="field" style="margin-top:6px;flex-wrap:wrap">' +
+      '    <button id="btnB2AllWrite2" class="btn" type="button" style="flex:1">整表写入第二张表 0x3A–0x43</button>' +
+      '  </div>' +
+      '  <div id="b2Confirm" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid var(--warn);border-radius:10px;font-size:12px;line-height:1.55;color:var(--text);background:var(--card-2)"></div>' +
+      '  <p class="sub" style="margin:6px 0 0">建议先用「原值−10」写一次验证可写性（几乎不改变手感），断电重启再进来看是否保存；确认能写，再决定要不要做 −400 的体感测试。写入期间保持车辆静止。</p>' +
+      '</div>' +
+      '<div id="b2WrOut" style="font-family:monospace;font-size:11px;line-height:1.6;white-space:pre-wrap;color:var(--ok);min-height:46px"></div>' +
+      '<div class="sheet-actions" style="flex-wrap:wrap">' +
+      '  <button class="btn" id="btnB2ReRead" type="button" style="flex:1">重读表格</button>' +
+      '  <button class="btn" id="btnB2TabCopy" type="button" style="flex:1">复制结果</button>' +
+      '  <button class="btn outline" id="btnB2TabClose" type="button" style="flex:1">关闭</button>' +
+      '</div>'
+    );
+    var outEl = $('#b2TabOut', sheet), wrEl = $('#b2WrOut', sheet);
+    var sel = $('#b2RegSel', sheet), inp = $('#b2NewVal', sheet);
+    var live = {}, resultLines = [];
+    var s = state.session;
+    function hex2(x) { return ('0' + x.toString(16).toUpperCase()).slice(-2); }
+    function loadBk() {
+      try { return JSON.parse(localStorage.getItem('xc.b2backup') || '{}') || {}; } catch (e) { return {}; }
+    }
+    function saveBk(o) { try { localStorage.setItem('xc.b2backup', JSON.stringify(o)); } catch (e) { } }
+    function drawTable() {
+      var rows = [];
+      [[0x00, 0x1f], [0x20, 0x2f], [0x38, 0x48], [0x50, 0x5f]].forEach(function (rg) {
+        var base = rg[0], end = rg[1];
+        var seg = [];
+        for (var rr = base; rr <= end; rr++) {
+          seg.push('0x' + hex2(rr) + '=' + (typeof live[rr] === 'number' ? live[rr] : '—'));
+        }
+        rows.push(seg.join('  '));
+      });
+      outEl.textContent = rows.join('\n\n');
+    }
+    function hasOpt(v) {
+      for (var k = 0; k < sel.options.length; k++) { if (sel.options[k].value === v) { return true; } }
+      return false;
+    }
+    function fillSel() {
+      var prev = sel.value;
+      sel.innerHTML = '';
+      writeRegs.forEach(function (rr) {
+        if (typeof live[rr] !== 'number') { return; }
+        sel.appendChild(el('option', { value: String(rr), text: '0x' + hex2(rr) + ' · 当前 ' + live[rr] }));
+      });
+      if (prev && hasOpt(prev)) { sel.value = prev; }
+      else if (hasOpt(String(0x26))) { sel.value = String(0x26); }
+      else if (sel.options.length) { sel.value = sel.options[0].value; }
+      if (sel.value && !inp.value && typeof live[Number(sel.value)] === 'number') {
+        inp.value = String(live[Number(sel.value)] - 10);
+      }
+    }
+    function delta(d) {
+      var reg = Number(sel.value);
+      if (typeof live[reg] !== 'number') { toast('请先等表格读取完成'); return; }
+      inp.value = String(live[reg] + d);
+    }
+    sel.addEventListener('change', function () {
+      var reg = Number(sel.value);
+      if (typeof live[reg] === 'number') { inp.value = String(live[reg] - 10); }
+    });
+    $('#btnB2Minus10', sheet).addEventListener('click', function () { delta(-10); });
+    $('#btnB2Minus400', sheet).addEventListener('click', function () { delta(-400); });
+    $('#btnB2Plus10', sheet).addEventListener('click', function () { delta(10); });
+    $('#btnB2TabClose', sheet).addEventListener('click', closeModal);
+    $('#btnB2TabCopy', sheet).addEventListener('click', function () {
+      var txt = '【板 0x02 参数表】\n' + outEl.textContent + '\n\n' + (wrEl.textContent || '');
+      if (!outEl.textContent) { toast('还没有结果'); return; }
+      copyText(txt);
+    });
+
+    // 读出两组表（单个地址超时重试一次；无应答保留旧值并记日志）
+    var reading = false;
+    async function readAll() {
+      if (reading) { return; }
+      reading = true;
+      var sv = state.session;
+      var miss = [];
+      outEl.textContent = '读取中…';
+      for (var i = 0; i < pageRegs.length; i++) {
+        if (!sv || !sv.paired || !modalOpen) { break; }
+        var reg = pageRegs[i];
+        var val; // 注意：var 会提升，必须每轮显式清空，否则读失败会沿用上一轮的值
+        val = undefined;
+        for (var tryN = 0; tryN < 2; tryN++) {
+          try { var x = await sv.readReg(2, reg, 2, 200); val = x.value; break; } catch (e) { }
+        }
+        if (typeof val === 'number') { live[reg] = val; }
+        else if (typeof live[reg] !== 'number') { miss.push('0x' + hex2(reg)); }
+        if (i % 6 === 5) { drawTable(); }
+      }
+      drawTable();
+      fillSel();
+      reading = false;
+      if (miss.length) { pushLog('板 0x02 参数表：' + miss.length + ' 个地址无应答（' + miss.join(',') + '）'); }
+    }
+    await readAll();
+    $('#btnB2ReRead', sheet).addEventListener('click', function () { readAll(); });
+
+    // 弹层内的二次确认（不复用 confirmDialog：那会把当前弹层整个替换掉）
+    var cfm = $('#b2Confirm', sheet);
+    var pendingOp = null;
+    function showConfirm(html, okText, op) {
+      pendingOp = op;
+      cfm.style.display = 'block';
+      cfm.innerHTML = html + '<div class="field" style="margin-top:8px;flex-wrap:wrap">' +
+        '<button class="btn primary" id="b2CfmOk" type="button" style="flex:1">' + okText + '</button>' +
+        '<button class="btn" id="b2CfmCancel" type="button" style="flex:1">取消</button></div>';
+      $('#b2CfmOk', cfm).addEventListener('click', function () {
+        var fn = pendingOp; pendingOp = null; cfm.style.display = 'none'; cfm.innerHTML = '';
+        if (fn) { fn(); }
+      });
+      $('#b2CfmCancel', cfm).addEventListener('click', function () {
+        pendingOp = null; cfm.style.display = 'none'; cfm.innerHTML = '';
+      });
+    }
+
+    async function execWrite(reg, cur, nv) {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var bk = loadBk();
+      if (bk[reg] === undefined) { bk[reg] = cur; saveBk(bk); }
+      wrEl.textContent = '写入中…';
+      var msg = '【写入】0x' + hex2(reg) + '：原值 ' + cur + ' → ' + nv + '\n';
+      try {
+        var wr = await sv.writeReg(2, reg, nv, 2, 700);
+        msg += '写应答 status=' + wr.status + (wr.status === 0 || wr.status === 1 ? '（车端已确认）' : '（非 0/1，可能被拒绝）') + '\n';
+      } catch (e) {
+        msg += '写应答无回执（' + e.message + '）——该板可能不回写应答，以读回为准\n';
+      }
+      await sleepMs(250);
+      try {
+        var rb = await sv.readReg(2, reg, 2, 600);
+        live[reg] = rb.value;
+        if (rb.value === nv) { msg += '读回 = ' + rb.value + '  ✔ 写入生效'; }
+        else if (rb.value === cur) { msg += '读回 = ' + rb.value + '  ✘ 仍是原值（未生效或被控制器拒绝）'; }
+        else { msg += '读回 = ' + rb.value + '  ⚠ 与新旧值都不同'; }
+      } catch (e2) {
+        msg += '读回失败：' + e2.message;
+      }
+      wrEl.textContent = msg;
+      resultLines.push(msg);
+      drawTable(); fillSel();
+      pushLog('板 0x02 写入验证：0x' + hex2(reg) + ' → ' + nv + '，' + (msg.indexOf('✔') >= 0 ? '读回一致' : '读回未确认'));
+      toast(msg.indexOf('✔') >= 0 ? '写入生效，读回一致' : '读回未确认，请看结果文字', 3200);
+    }
+
+    async function execRestore() {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var bk = loadBk();
+      var regs = Object.keys(bk).map(Number);
+      if (!regs.length) { toast('本机没有备份过任何写入，无需恢复'); return; }
+      var out = ['【恢复原值】'];
+      wrEl.textContent = '恢复原值中 0/' + regs.length + '…';
+      for (var j = 0; j < regs.length; j++) {
+        var reg = regs[j], want = bk[reg];
+        var line = '0x' + hex2(reg) + ' ← ' + want + '：';
+        var noAck = false;
+        try {
+          await sv.writeReg(2, reg, want, 2, 700);
+        } catch (e) {
+          noAck = true;
+        }
+        await sleepMs(280);
+        try {
+          var rb = await sv.readReg(2, reg, 2, 700);
+          live[reg] = rb.value;
+          if (rb.value === want) { line += '读回 ' + rb.value + ' ✔ 已恢复' + (noAck ? '（写无回执）' : ''); delete bk[reg]; }
+          else { line += '读回 ' + rb.value + ' ✘ 未恢复' + (noAck ? '（写无回执）' : ''); }
+        } catch (e2) {
+          line += '读回失败：' + e2.message;
+        }
+        out.push(line);
+        wrEl.textContent = out.join('\n');
+      }
+      saveBk(bk);
+      var txt = out.join('\n');
+      wrEl.textContent = txt;
+      resultLines.push(txt);
+      drawTable(); fillSel();
+      pushLog('板 0x02 恢复原值：' + (Object.keys(bk).length ? '仍有未恢复项' : '全部恢复完成'));
+      toast(Object.keys(bk).length ? '部分地址未恢复成功，请查看结果' : '已全部恢复原值', 3200);
+    }
+
+    $('#btnB2Write', sheet).addEventListener('click', function () {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开，请重新连接车辆'); return; }
+      var reg = Number(sel.value);
+      var cur = live[reg];
+      if (typeof cur !== 'number') { toast('该地址当前值未知，无法写入'); return; }
+      var nv = parseInt(String(inp.value).replace(/[^0-9]/g, ''), 10);
+      if (isNaN(nv) || nv < 0 || nv > 65535) { toast('新值必须是 0–65535 的整数'); return; }
+      if (nv === cur) { toast('新值和当前值相同，无需写入'); return; }
+      if (Math.abs(nv - cur) > 2000) { toast('为安全起见单次改动限制在 ±2000 内（当前差 ' + (nv - cur) + '）'); return; }
+      showConfirm(
+        '<b>⚠ 即将写入控制器参数（有风险）</b><br>' +
+        '板 0x02 · 寄存器 <b>0x' + hex2(reg) + '</b>：<b>' + cur + '</b> → <b>' + nv + '</b>（Δ ' + (nv - cur > 0 ? '+' : '') + (nv - cur) + '）<br>' +
+        '· 原值会先备份到本机，可随时点「恢复全部原值」<br>' +
+        '· 该表含义尚未实车确认，写入可能影响动力 / 限流 / 制动<br>' +
+        '· 请只在封闭场地、车辆静止、人员远离后轮时操作',
+        '确认写入', function () { execWrite(reg, cur, nv); });
+    });
+
+    $('#btnB2Restore', sheet).addEventListener('click', function () {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开，请重新连接车辆'); return; }
+      var bk = loadBk();
+      var regs = Object.keys(bk).map(Number);
+      if (!regs.length) { toast('本机没有备份过任何写入，无需恢复'); return; }
+      var desc = regs.map(function (rr) { return '0x' + hex2(rr) + ' ← ' + bk[rr]; }).join('，');
+      showConfirm('<b>⚠ 即将把之前写入过的 ' + regs.length + ' 个地址写回原值</b><br>' + desc, '确认恢复', execRestore);
+    });
+
+    /// 整表写入：第一张表 0x22–0x2B 十个地址统一改成 nv（只允许往低改），逐个写 + 读回 + 先备份
+    async function execAllWrite(nv, targets, label) {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var bk = loadBk();
+      targets.forEach(function (rr) { if (bk[rr] === undefined) { bk[rr] = live[rr]; } });
+      saveBk(bk);
+      var out = ['【整表写入】' + label + ' → ' + nv + '（共 ' + targets.length + ' 个地址）'];
+      var ok = 0, bad = 0;
+      wrEl.textContent = '整表写入中 0/' + targets.length + '…';
+      for (var j = 0; j < targets.length; j++) {
+        var rr = targets[j], noAck = false;
+        wrEl.textContent = '整表写入中 ' + (j + 1) + '/' + targets.length + '…';
+        try { await sv.writeReg(2, rr, nv, 2, 700); } catch (e) { noAck = true; }
+        await sleepMs(250);
+        var line = '0x' + hex2(rr) + '：';
+        try {
+          var rb = await sv.readReg(2, rr, 2, 700);
+          live[rr] = rb.value;
+          if (rb.value === nv) { line += '读回 ' + rb.value + ' ✔' + (noAck ? '（无回执）' : ''); ok++; }
+          else { line += '读回 ' + rb.value + ' ✘（写入前 ' + bk[rr] + '）' + (noAck ? '（无回执）' : ''); bad++; }
+        } catch (e2) {
+          line += '读回失败：' + e2.message;
+          bad++;
+        }
+        out.push(line);
+        wrEl.textContent = out.join('\n');
+      }
+      out.push('— 完成：成功 ' + ok + ' / ' + targets.length + (bad ? '，失败 ' + bad : '') + '；重启后请点「重读表格」确认生效 —');
+      var txt = out.join('\n');
+      wrEl.textContent = txt;
+      resultLines.push(txt);
+      drawTable(); fillSel();
+      pushLog('板 0x02 整表写入（' + label + '）→ ' + nv + '，成功 ' + ok + '/' + targets.length);
+      toast('整表写入完成：成功 ' + ok + ' / ' + targets.length + '；断电重启后重读确认', 3400);
+    }
+
+    function startAllWrite(regs, label) {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开，请重新连接车辆'); return; }
+      var nv = parseInt(String($('#b2AllVal', sheet).value || '').replace(/[^0-9]/g, ''), 10);
+      if (isNaN(nv) || nv < 0 || nv > 65535) { toast('请先在上面输入新值（0–65535 的整数，例如 1000）'); return; }
+      var targets = [];
+      for (var i = 0; i < regs.length; i++) {
+        var rr = regs[i];
+        if (typeof live[rr] !== 'number') { toast('参数表还没读全，请先点「重读表格」'); return; }
+        if (nv > live[rr]) { toast('整表只允许往低改：' + nv + ' 大于 0x' + hex2(rr) + ' 当前值 ' + live[rr]); return; }
+        if (nv !== live[rr]) { targets.push(rr); }
+      }
+      if (!targets.length) { toast('这十个地址已经是该值，无需写入'); return; }
+      showConfirm(
+        '<b>⚠ 即将整表写入控制器参数（有风险）</b><br>' +
+        '板 0x02 · <b>' + label + ' 共 ' + targets.length + ' 个地址</b> 全部改成 <b>' + nv + '</b><br>' +
+        '将改动：' + targets.map(function (rr) { return '0x' + hex2(rr) + '：' + live[rr] + '→' + nv; }).join('，') + '<br>' +
+        '· 每个地址原值都会先备份到本机，可随时点「恢复全部原值」<br>' +
+        '· 请只在封闭场地、车辆静止、人员远离后轮时操作',
+        '确认整表写入', function () { execAllWrite(nv, targets, label); });
+    }
+
+    var table1Regs = [], table2Regs = [];
+    for (var t1 = 0x22; t1 <= 0x2b; t1++) { table1Regs.push(t1); }
+    for (var t2 = 0x3a; t2 <= 0x43; t2++) { table2Regs.push(t2); }
+    $('#btnB2AllWrite', sheet).addEventListener('click', function () { startAllWrite(table1Regs, '0x22–0x2B'); });
+    $('#btnB2AllWrite2', sheet).addEventListener('click', function () { startAllWrite(table2Regs, '0x3A–0x43'); });
+  }
+
+  // 小陈（XiaoChen_2.0）寄存器：板 0x01 / 0xA6 = 电流（限流），小陈用滑块 40–120A 直接写这个寄存器
+  async function openDisA6Panel() {
+    stopLivePoll();
+    state.monB2 = true; // 复用「关闭弹层后自动恢复实时轮询」的逻辑
+    var sheet = showModal(
+      '<h2>⑦ 限流写入（DIS 0x01/0xA6）</h2>' +
+      '<p class="sub">写法规格：板 0x01（DIS）寄存器 <b>0xA6 = 电流（限流）</b>，常用 40–120A（帧 <code>5AA5 02 3E 01 02 A6 值 00</code>）。下面读出当前值和其它相关寄存器；写入前自动备份原值，写后立刻读回，可随时恢复。</p>' +
+      '<div id="a6Out" style="font-family:monospace;font-size:11px;line-height:1.6;white-space:pre-wrap;color:var(--text-2);max-height:170px;overflow:auto">读取中…</div>' +
+      '<div class="set-group" style="margin-top:8px">' +
+      '  <div class="set-label">写 0xA6 <small>单位 A，常用 40–120</small></div>' +
+      '  <div class="field" style="margin-top:4px;flex-wrap:wrap">' +
+      '    <input id="a6Val" type="text" inputmode="numeric" placeholder="如 60" style="flex:1;min-width:90px">' +
+      '    <button id="btnA6Write" class="btn primary" type="button" style="flex:1">写入并读回</button>' +
+      '    <button id="btnA6Restore" class="btn outline" type="button" style="flex:1">恢复原值</button>' +
+      '  </div>' +
+      '  <div id="a6Confirm" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid var(--warn);border-radius:10px;font-size:12px;line-height:1.55;color:var(--text);background:var(--card-2)"></div>' +
+      '  <p class="sub" style="margin:6px 0 0">写完断电重启，再进来看看 0xA6 是否仍是新值（判断掉电保存）；然后去 ⑤ 实时监视 F 档「录 6 秒」对比峰值，最后点「恢复原值」。</p>' +
+      '</div>' +
+      '<div id="a6WrOut" style="font-family:monospace;font-size:11px;line-height:1.6;white-space:pre-wrap;color:var(--ok);min-height:46px"></div>' +
+      '<div class="sheet-actions" style="flex-wrap:wrap">' +
+      '  <button class="btn" id="btnA6ReRead" type="button" style="flex:1">重读</button>' +
+      '  <button class="btn" id="btnA6Copy" type="button" style="flex:1">复制结果</button>' +
+      '  <button class="btn outline" id="btnA6Close" type="button" style="flex:1">关闭</button>' +
+      '</div>'
+    );
+    var outEl = $('#a6Out', sheet), wrEl = $('#a6WrOut', sheet), inp = $('#a6Val', sheet);
+    var cfm = $('#a6Confirm', sheet);
+    var live = {}, pendingOp = null, bkKey = 'xc.a6backup';
+    function k(b, r) { return b + ':' + r; }
+    function loadBk() { try { return JSON.parse(localStorage.getItem(bkKey) || 'null'); } catch (e) { return null; } }
+    function saveBk(v) { try { if (v === null) { localStorage.removeItem(bkKey); } else { localStorage.setItem(bkKey, JSON.stringify(v)); } } catch (e) { } }
+    function fmtVer(x) {
+      if (x < 0) { return '--'; }
+      return (x / 1000 | 0) + '.' + ((x % 1000 / 100) | 0) + '.' + ((x % 100 / 10) | 0) + '.' + (x % 10);
+    }
+    function fmtAh(x) { return x < 0 ? '--' : (x / 1000 | 0) + '.' + ((x % 1000) / 100 | 0) + ' Ah'; }
+    var list = [
+      { b: 1, r: 0xa6, name: '电流/限流（要写的就是它）' },
+      { b: 1, r: 0xb1, name: '电压 ÷100 = V' },
+      { b: 1, r: 0xb5, name: '电量 %' },
+      { b: 1, r: 0x44, name: '剩余容量（fmtAh）' },
+      { b: 1, r: 0x1a, name: '仪表版本（fmtVer）' },
+      { b: 1, r: 0x1e, name: '能量/其它' },
+      { b: 1, r: 0x3d, name: 'BFG 相关' },
+      { b: 1, r: 0x92, name: '仪表配置' },
+      { b: 1, r: 0xd1, name: '彩屏固件版本' },
+      { b: 9, r: 0x02, name: '中控版本' },
+      { b: 0x10, r: 0x00, name: '电池 profile' },
+      { b: 0x10, r: 0x02, name: 'SOC（电池）' },
+      { b: 0x10, r: 0x1c, name: '容量（0x1C）' }
+    ];
+    function draw() {
+      var lines = [];
+      list.forEach(function (it) {
+        var v = live[k(it.b, it.r)];
+        var s = '板 0x' + ('0' + it.b.toString(16).toUpperCase()).slice(-2) + ' / 0x' + ('000' + it.r.toString(16).toUpperCase()).slice(-4) + ' = ' +
+          (typeof v === 'number' ? v : '—') + '   ' + it.name;
+        if (typeof v === 'number') {
+          if (it.b === 1 && it.r === 0xb1) { s += '  → ' + (v / 100).toFixed(2) + ' V'; }
+          if (it.b === 1 && it.r === 0x44) { s += '  → ' + fmtAh(v); }
+          if (it.b === 1 && it.r === 0x1a) { s += '  → ' + fmtVer(v); }
+          if (it.b === 1 && it.r === 0xa6) { s += '  → ' + v + ' A'; }
+        }
+        lines.push(s);
+      });
+      outEl.textContent = lines.join('\n');
+    }
+    var reading = false;
+    async function readAll() {
+      if (reading) { return; }
+      reading = true;
+      var sv = state.session;
+      live = {};
+      outEl.textContent = '读取中…';
+      for (var i = 0; i < list.length; i++) {
+        if (!sv || !sv.paired || !modalOpen) { break; }
+        var it = list[i];
+        for (var tryN = 0; tryN < 2; tryN++) {
+          try { var x = await sv.readReg(it.b, it.r, 2, 220); live[k(it.b, it.r)] = x.value; break; } catch (e) { }
+        }
+      }
+      draw();
+      reading = false;
+      var cur = live[k(1, 0xa6)];
+      if (typeof cur === 'number' && !inp.value) { inp.value = String(cur); }
+    }
+    await readAll();
+    $('#btnA6ReRead', sheet).addEventListener('click', function () { readAll(); });
+    $('#btnA6Close', sheet).addEventListener('click', closeModal);
+    $('#btnA6Copy', sheet).addEventListener('click', function () {
+      copyText('【限流 0x01/0xA6】\n' + outEl.textContent + '\n\n' + (wrEl.textContent || ''));
+    });
+    function showConfirm(html, okText, op) {
+      pendingOp = op;
+      cfm.style.display = 'block';
+      cfm.innerHTML = html + '<div class="field" style="margin-top:8px;flex-wrap:wrap">' +
+        '<button class="btn primary" id="a6CfmOk" type="button" style="flex:1">' + okText + '</button>' +
+        '<button class="btn" id="a6CfmCancel" type="button" style="flex:1">取消</button></div>';
+      $('#a6CfmOk', cfm).addEventListener('click', function () {
+        var fn = pendingOp; pendingOp = null; cfm.style.display = 'none'; cfm.innerHTML = '';
+        if (fn) { fn(); }
+      });
+      $('#a6CfmCancel', cfm).addEventListener('click', function () {
+        pendingOp = null; cfm.style.display = 'none'; cfm.innerHTML = '';
+      });
+    }
+    async function doWrite(orig, nv) {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var bk = loadBk();
+      if (!bk || typeof bk.val !== 'number') { bk = { val: orig, t: Date.now() }; saveBk(bk); }
+      wrEl.textContent = '写入中…';
+      var msg = '【写入】板 0x01 / 0xA6：原值 ' + orig + ' → ' + nv + ' A\n';
+      try {
+        var wr = await sv.writeReg(1, 0xa6, nv, 2, 900);
+        msg += '写应答 status=' + wr.status + (wr.status === 0 || wr.status === 1 ? '（车端已确认）' : '（非 0/1，可能被拒绝）') + '\n';
+      } catch (e) {
+        msg += '写应答无回执（' + e.message + '）——以读回为准\n';
+      }
+      await sleepMs(250);
+      try {
+        var rb = await sv.readReg(1, 0xa6, 2, 700);
+        live[k(1, 0xa6)] = rb.value;
+        syncDisParam(rb.value, rb.value === nv);
+        if (rb.value === nv) { msg += '读回 = ' + rb.value + ' A  ✔ 写入生效'; }
+        else if (rb.value === orig) { msg += '读回 = ' + rb.value + ' A  ✘ 仍是原值（未生效或被拒绝）'; }
+        else { msg += '读回 = ' + rb.value + ' A  ⚠ 与新旧值都不同'; }
+      } catch (e2) {
+        msg += '读回失败：' + e2.message;
+      }
+      wrEl.textContent = msg;
+      draw();
+      pushLog('限流 0x01/0xA6 写入：' + orig + ' → ' + nv + '，' + (msg.indexOf('✔') >= 0 ? '读回一致' : '读回未确认'));
+      toast(msg.indexOf('✔') >= 0 ? '写入生效，读回一致' : '读回未确认，请看结果文字', 3200);
+    }
+    async function doRestore() {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var bk = loadBk();
+      if (!bk || typeof bk.val !== 'number') { toast('没有备份'); return; }
+      var want = bk.val;
+      wrEl.textContent = '恢复原值中…';
+      var msg = '【恢复原值】板 0x01 / 0xA6 ← ' + want + ' A\n';
+      try { await sv.writeReg(1, 0xa6, want, 2, 900); } catch (e) { msg += '写应答无回执（以读回为准）\n'; }
+      await sleepMs(280);
+      try {
+        var rb = await sv.readReg(1, 0xa6, 2, 700);
+        live[k(1, 0xa6)] = rb.value;
+        syncDisParam(rb.value, rb.value === want);
+        if (rb.value === want) { msg += '读回 = ' + rb.value + ' A  ✔ 已恢复'; saveBk(null); }
+        else { msg += '读回 = ' + rb.value + ' A  ✘ 未恢复'; }
+      } catch (e2) {
+        msg += '读回失败：' + e2.message;
+      }
+      wrEl.textContent = msg;
+      draw();
+      pushLog('限流 0x01/0xA6 恢复原值：' + want + '，' + (msg.indexOf('✔') >= 0 ? '成功' : '未确认'));
+      toast(msg.indexOf('✔') >= 0 ? '已恢复原值' : '恢复未确认，请看结果文字', 3200);
+    }
+    $('#btnA6Write', sheet).addEventListener('click', function () {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开，请重新连接车辆'); return; }
+      var cur = live[k(1, 0xa6)];
+      if (typeof cur !== 'number') { toast('读不到 0xA6 当前值，请先点「重读」'); return; }
+      var nv = parseInt(String(inp.value).replace(/[^0-9]/g, ''), 10);
+      if (isNaN(nv) || nv < 1 || nv > 255) { toast('请填 1–255 的整数（常用 40–120）'); return; }
+      if (nv === cur) { toast('新值和当前值相同，无需写入'); return; }
+      if (Math.abs(nv - cur) > 120) { toast('改动太大（当前 ' + cur + 'A → ' + nv + 'A），请分小步改'); return; }
+      showConfirm(
+        '<b>⚠ 即将写入板 0x01 / 0xA6（限流，有风险）</b><br>' +
+        '电流 / 限流：<b>' + cur + ' A → ' + nv + ' A</b>（寄存器 0x01/0xA6）<br>' +
+        (nv > 120 ? '· 超过 120A 车端可能无回包<br>' : '') +
+        '· 原值会先备份到本机，写后可点「恢复原值」<br>' +
+        '· 请只在封闭场地、车辆静止时操作',
+        '确认写入', function () { doWrite(cur, nv); });
+    });
+    $('#btnA6Restore', sheet).addEventListener('click', function () {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开，请重新连接车辆'); return; }
+      var bk = loadBk();
+      if (!bk || typeof bk.val !== 'number') { toast('本机没有 0xA6 的备份（要先写入一次才会备份）'); return; }
+      showConfirm('<b>⚠ 即将把 板 0x01 / 0xA6 写回原值 ' + bk.val + ' A</b>', '确认恢复', doRestore);
+    });
+  }
+
+  // ============================================================
+  // ⑨ 候选参数待验证：集中列出目前已知/猜测的 板 0x02 候选（极速 / 转速百分比 / 轮周长 / 相电流表）
+  // 全部为待验证猜测；写入共用 xc.b2backup（与 ⑥ 互通，可一键恢复原值）
+  // ============================================================
+  var CAND_LIST = [
+    { sec: 'speed', reg: 0x09, sug: 65, ph: '52 → 65', name: '总极速限速（候选）',
+      hyp: '原值 52 正好 = 官方极速 52 km/h。测试：52 → 65 → 断电重启后看 F 档极速/表显是否突破 52；完全不变则不是限速。' },
+    { sec: 'speed', reg: 0x52, sug: 50, ph: '70 → 50', name: 'E 档速度/转速上限 %（候选）',
+      hyp: '原值 70 ≈ E 26 ÷ C 38 = 0.68，猜是 E 档速度（或扭矩）上限百分比。测试：70 → 50，看 E 档极速是否按比例降到约 19 km/h，或只是加速变肉。' },
+    { sec: 'speed', reg: 0x54, sug: 80, ph: '100 → 80', name: 'C / F 档速度/转速上限 %（候选）',
+      hyp: '原值 100，猜 C、F 两档共用。测试：100 → 80，看 C/F 是否一起降到约 80%（38→30、52→42），E 不变。' },
+    { sec: 'speed', reg: 0x53, sug: 14200, ph: '13412 → 14200', name: '轮周长（数值基本确认）',
+      hyp: '13412 = 1341.2 mm（0.1 mm 单位，12 寸轮周长）。改大让表显车速/里程偏大（14200 约 +5.9%）；按转速限速时实际极速略降。' },
+    { sec: 'speed', reg: 0x2c, sug: 20, ph: '40 → 20', name: '母线限流上限（候选）',
+      hyp: '值 40 与 0xA6=40 一致，疑为母线限流/额定（硬件封顶 40A）。测试：40 → 20，看是否与把 0xA6 调到 20 效果一致。' },
+    { sec: 'speed', reg: 0x28, sug: 5000, ph: '18020 → 5000', name: '十档表 1 · 第 7 格（疑相电流 180.2 A）',
+      hyp: '表1 0x22–0x2B / 表2 0x3A–0x43 各 10 格，2660→25700（×0.01 = 26.6→257.0 A 等差）。0x28=18020 ≈ 180.2 A，与相线 160–180 A 上限吻合。测起步（0–30 是否变肉）；也测回收（看 DIS 0xBD 负功率），可能兼管电刹/回充相电流。整表测试用 ⑥。' },
+    // —— 动能回收候选（测法：电量 70–85% SOC，后轮离地，加速后松把/捏刹，看 DIS 0xBD 负功率幅度）——
+    { sec: 'regen', reg: 0x44, sug: 1, ph: '0 → 1', name: '电刹 / 回充等级（候选）',
+      hyp: '单独一个 0，疑为回收/电刹等级或开关。测：0 → 1（无变化再试 2、3）→ 重启 → 后轮转起来松把/捏刹，看 0xBD 负功率是否变大、拖拽是否变强。' },
+    { sec: 'regen', reg: 0x59, sug: 1, ph: '0 → 1（无变化再试 10）', name: '回充 / 滑行回收强度 候选 1',
+      hyp: '0x59–0x5B 三个零之一，疑回充电流/回收强度。测：0 → 1（太小/无变化再试 10）→ 重启 → 看 0xBD 负功率与松把拖拽。' },
+    { sec: 'regen', reg: 0x5a, sug: 1, ph: '0 → 1（无变化再试 10）', name: '回充 / 滑行回收强度 候选 2',
+      hyp: '0x59–0x5B 三个零之一，疑回充电流/回收强度。测：0 → 1（太小/无变化再试 10）→ 重启 → 看 0xBD 负功率。' },
+    { sec: 'regen', reg: 0x5b, sug: 1, ph: '0 → 1（无变化再试 10）', name: '回充 / 滑行回收强度 候选 3',
+      hyp: '0x59–0x5B 三个零之一，疑回充电流/回收强度。测：0 → 1（太小/无变化再试 10）→ 重启 → 看 0xBD 负功率。' },
+    { sec: 'regen', reg: 0x1d, sug: 1564, ph: '1574 → 1564（−10）', name: '回充电压阈值（候选）',
+      hyp: '1574 × 0.05 ≈ 78.7 V，像回充/泄放电压阈值。测：1574 → 1564（−10）或 1584（+10）→ 重启 → 看回收是否提前/延后截止或 0xBD 负功率变化；改动小、可恢复。' },
+    { sec: 'regen', reg: 0x55, sug: 0, ph: '1 → 0（高风险，放最后）', name: '四开关位之一（0x55–0x58 = 1,1,1,1）',
+      hyp: '疑功能开关（回充使能 / TCS / HHC / 刹车断电等之一）。只动 0x55 一位 1→0，后轮离地测仪表报不报故障/功能变化，立刻恢复；其余 0x56–0x58 不提供写入，先别碰。' }
+  ];
+  var CAND_SEC_TITLES = {
+    speed: '一、极速 / 转速 / 轮周长 / 相电流候选',
+    regen: '二、动能回收候选（测法：电量 70–85% SOC，后轮离地，加速后松把/捏刹，看悬浮窗或 0xBD 的负功率）'
+  };
+
+  async function openCandidatesPanel() {
+    stopLivePoll();
+    state.monB2 = true; // 关闭弹层后自动恢复实时轮询
+    var sheet = showModal(
+      '<h2>⑨ 候选参数待验证</h2>' +
+      '<div class="card" style="border-color:var(--warn);padding:8px 10px;margin-bottom:8px;font-size:12px;line-height:1.55">' +
+      '  <b>⚠ 实车实测结论（2026-12-24）：</b>本页 0x02 候选（极速 0x09、转速 0x52/0x54、轮周长 0x53、母线 0x2C、十档表 0x28、回收 0x44/0x59–0x5B/0x1D、开关位 0x55）写入后<b>均无可观察效果</b>；目前车上唯一确认有效的是 <b>板 0x01 / 0xA6 母线限流（0–40A）</b>。下方卡片仅作记录，不必再试。' +
+      '</div>' +
+      '<p class="sub">备份与 ⑥ 共用（xc.b2backup）；卡片仍保留「写入并读回」供以后复查，但已实测无效，不需要再逐个试。</p>' +
+      '<div id="candRows"></div>' +
+      '<div id="candConfirm" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid var(--warn);border-radius:10px;font-size:12px;line-height:1.55;color:var(--text);background:var(--card-2)"></div>' +
+      '<div style="margin-top:8px;font-size:11px;color:var(--text-2);line-height:1.55">' +
+      '  <b>只读观察项（不提供写入）：</b>板 0x02 的 0x10=49588、0x17=37107（未定性大数，等上面测完再看）、0x56–0x58（另外三个开关位，已并入最后一张 0x55 卡片说明）。' +
+      '<br>  <b>十档表其余 19 格：</b>0x22–0x2B、0x3A–0x43 用 ⑥「参数表读写验证」单格或整表（整表 → 1000 看起步是否变肉）。' +
+      '<br>  <b>板 0x01 / 0xA6（已确认）：</b>在「参数 → 限流」或「监控 → 车控」里调，0–40A，超 40 无效。' +
+      '</div>' +
+      '<div id="candOut" style="margin-top:8px;font-family:monospace;font-size:11px;line-height:1.55;white-space:pre-wrap;color:var(--ok);min-height:36px"></div>' +
+      '<div class="sheet-actions" style="flex-wrap:wrap">' +
+      '  <button class="btn" id="btnCandReRead" type="button" style="flex:1">重新读取</button>' +
+      '  <button class="btn outline" id="btnCandRestore" type="button" style="flex:1">恢复全部原值</button>' +
+      '  <button class="btn outline" id="btnCandClose" type="button" style="flex:1">关闭</button>' +
+      '</div>'
+    );
+    var rowsEl = $('#candRows', sheet), outEl = $('#candOut', sheet), cfm = $('#candConfirm', sheet);
+    var live = {}, rowRefs = {}, pending = null;
+    function hex2(x) { return ('0' + (x & 0xff).toString(16).toUpperCase()).slice(-2); }
+    function bkLoad() { try { return JSON.parse(localStorage.getItem('xc.b2backup') || '{}') || {}; } catch (e) { return {}; } }
+    function bkSave(o) { try { localStorage.setItem('xc.b2backup', JSON.stringify(o)); } catch (e) { } }
+    function showCfm(html, okText, fn) {
+      pending = fn;
+      cfm.style.display = 'block';
+      cfm.innerHTML = html + '<div class="field" style="margin-top:8px;flex-wrap:wrap">' +
+        '<button class="btn primary" id="candCfmOk" type="button" style="flex:1">' + okText + '</button>' +
+        '<button class="btn" id="candCfmCancel" type="button" style="flex:1">取消</button></div>';
+      $('#candCfmOk', cfm).addEventListener('click', function () {
+        var f = pending; pending = null; cfm.style.display = 'none'; cfm.innerHTML = '';
+        if (f) { f(); }
+      });
+      $('#candCfmCancel', cfm).addEventListener('click', function () {
+        pending = null; cfm.style.display = 'none'; cfm.innerHTML = '';
+      });
+    }
+
+    var lastSec = '';
+    CAND_LIST.forEach(function (c) {
+      if (c.sec !== lastSec) {
+        lastSec = c.sec;
+        rowsEl.appendChild(el('div', { class: 'set-label', style: 'margin:10px 0 4px', text: CAND_SEC_TITLES[c.sec] || c.sec }));
+      }
+      var valEl = el('span', { style: 'font-family:monospace;font-weight:700', text: '读…' });
+      var inp = el('input', { type: 'text', inputmode: 'numeric', placeholder: '建议 ' + c.ph, style: 'width:118px', value: String(c.sug) });
+      var btn = el('button', { class: 'btn primary', type: 'button', text: '写入并读回', style: 'flex:1' });
+      var resEl = el('div', { style: 'display:none;margin-top:6px;font-size:11px;font-family:monospace;white-space:pre-wrap;color:var(--text-2)' });
+      var card = el('div', { class: 'card', style: 'padding:8px 10px;margin-bottom:6px;opacity:.86' },
+        el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap' },
+          el('b', { text: '板 0x02 / 0x' + hex2(c.reg) + ' · ' + c.name }),
+          el('span', { style: 'font-size:10px;padding:1px 6px;border-radius:6px;border:1px solid var(--line);color:var(--text-2);white-space:nowrap', text: '已实测无效' }),
+          el('span', { style: 'margin-left:auto' }, el('span', { class: 'sub', text: '当前 ' }), valEl)
+        ),
+        el('div', { class: 'sub', style: 'margin:4px 0 0;font-size:11px;line-height:1.5', text: c.hyp }),
+        el('div', { class: 'field', style: 'margin-top:6px;flex-wrap:wrap' },
+          el('span', { class: 'sub', style: 'font-size:11px;white-space:nowrap', text: '建议 ' + c.ph + '：' }),
+          inp, btn),
+        resEl
+      );
+      rowsEl.appendChild(card);
+      rowRefs[c.reg] = { valEl: valEl, inp: inp, resEl: resEl };
+      btn.addEventListener('click', function () { askWrite(c, inp); });
+    });
+
+    async function readAllVals() {
+      var sv = state.session;
+      if (!sv || !sv.paired) {
+        outEl.textContent = '未连接车辆：请先返回点「连接车辆」完成认证后再进来';
+        CAND_LIST.forEach(function (c) { rowRefs[c.reg].valEl.textContent = '未连车'; });
+        return;
+      }
+      outEl.textContent = '读取中…';
+      for (var i = 0; i < CAND_LIST.length; i++) {
+        var c = CAND_LIST[i], v = null;
+        if (!state.session || !state.session.paired) { break; }
+        try { var r = await sv.readReg(2, c.reg, 2, 600); v = r.value; } catch (e) { v = null; }
+        live[c.reg] = (typeof v === 'number') ? v : null;
+        rowRefs[c.reg].valEl.textContent = (typeof v === 'number') ? String(v) : '无应答';
+      }
+      outEl.textContent = '已读取当前值（板 0x02）。按卡片里的「建议」值写入 → 确认 → 读回生效 → 断电重启后测车。';
+    }
+
+    function askWrite(c, inp) {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开，请重新连接车辆'); return; }
+      var cur = live[c.reg];
+      if (typeof cur !== 'number') { toast('该地址当前无应答/未读到，先点「重新读取」'); return; }
+      var nv = parseInt(String(inp.value).replace(/[^0-9]/g, ''), 10);
+      if (isNaN(nv) || nv < 0 || nv > 65535) { toast('新值必须是 0–65535 的整数'); return; }
+      if (nv === cur) { toast('新值与当前值相同，无需写入'); return; }
+      if (Math.abs(nv - cur) > 20000) { toast('单次改动过大（>20000），请按建议值小步测试'); return; }
+      showCfm(
+        '<b>⚠ 即将写入 板 0x02 / 0x' + hex2(c.reg) + '（' + c.name + '）</b><br>' +
+        '当前 <b>' + cur + '</b> → 新值 <b>' + nv + '</b>（Δ ' + (nv > cur ? '+' : '') + (nv - cur) + '）<br>' +
+        '· 含义是<b>待验证猜测</b>；原值先备份本机（与 ⑥ 共用，可「恢复全部原值」）<br>' +
+        '· 写入后请断电重启再测车，测完恢复原值；车辆静止、后轮离地/封闭场地',
+        '确认写入', function () { doTestWrite(c, nv); });
+    }
+
+    async function doTestWrite(c, nv) {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var cur = live[c.reg];
+      var rec = rowRefs[c.reg];
+      var bk = bkLoad();
+      if (typeof cur === 'number' && bk[c.reg] === undefined) { bk[c.reg] = cur; bkSave(bk); }
+      var msg = '【写入】板 0x02 / 0x' + hex2(c.reg) + '（' + c.name + '）：' + cur + ' → ' + nv + '\n';
+      rec.resEl.style.display = 'block';
+      rec.resEl.textContent = '写入中…';
+      try {
+        var wr = await sv.writeReg(2, c.reg, nv, 2, 700);
+        msg += '写应答 status=' + wr.status + (wr.status === 0 || wr.status === 1 ? '（车端已确认）' : '（非 0/1，可能被拒绝）') + '\n';
+      } catch (e) {
+        msg += '写应答无回执（' + e.message + '）——以读回为准\n';
+      }
+      await sleepMs(250);
+      try {
+        var rb = await sv.readReg(2, c.reg, 2, 600);
+        live[c.reg] = rb.value;
+        rec.valEl.textContent = String(rb.value);
+        if (rb.value === nv) { msg += '读回 = ' + rb.value + ' ✔ 写入生效（请断电重启后测车）'; }
+        else if (rb.value === cur) { msg += '读回 = ' + rb.value + ' ✘ 仍是原值（未生效或被拒绝）'; }
+        else { msg += '读回 = ' + rb.value + ' ⚠ 与新旧值都不同'; }
+      } catch (e2) {
+        msg += '读回失败：' + e2.message;
+      }
+      rec.resEl.textContent = msg;
+      outEl.textContent = msg;
+      pushLog('候选参数写入：0x' + hex2(c.reg) + ' ' + cur + ' → ' + nv + '，' + (msg.indexOf('✔') >= 0 ? '读回一致' : '读回未确认'));
+      toast(msg.indexOf('✔') >= 0 ? '写入生效，读回一致；断电重启后测车' : '读回未确认，请看卡片下方结果', 3600);
+    }
+
+    async function restoreAll() {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var bk = bkLoad();
+      var regs = Object.keys(bk).map(Number);
+      if (!regs.length) { toast('本机没有板 0x02 的备份，无需恢复'); return; }
+      var lines = ['【恢复原值】板 0x02 共 ' + regs.length + ' 个地址'];
+      for (var i = 0; i < regs.length; i++) {
+        var reg = regs[i], want = bk[reg], noAck = false;
+        try { await sv.writeReg(2, reg, want, 2, 700); } catch (e) { noAck = true; }
+        await sleepMs(260);
+        var line = '0x' + hex2(reg) + ' ← ' + want + '：';
+        try {
+          var rb = await sv.readReg(2, reg, 2, 700);
+          if (rb.value === want) {
+            line += '读回 ' + rb.value + ' ✔ 已恢复' + (noAck ? '（写无回执）' : '');
+            delete bk[reg];
+            if (rowRefs[reg]) { live[reg] = want; rowRefs[reg].valEl.textContent = String(want); }
+          } else { line += '读回 ' + rb.value + ' ✘ 未恢复'; }
+        } catch (e2) {
+          line += '读回失败：' + e2.message;
+        }
+        lines.push(line);
+        outEl.textContent = lines.join('\n');
+      }
+      bkSave(bk);
+      pushLog('候选参数恢复原值：' + (Object.keys(bk).length ? '仍有未恢复项' : '全部恢复完成'));
+      toast(Object.keys(bk).length ? '部分地址未恢复成功，请查看结果' : '已全部恢复原值，请断电重启', 3200);
+    }
+
+    $('#btnCandReRead', sheet).addEventListener('click', function () { readAllVals(); });
+    $('#btnCandClose', sheet).addEventListener('click', closeModal);
+    $('#btnCandRestore', sheet).addEventListener('click', function () {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var bk = bkLoad();
+      var regs = Object.keys(bk).map(Number);
+      if (!regs.length) { toast('本机没有板 0x02 的备份'); return; }
+      showCfm('<b>⚠ 即将把备份的板 0x02 地址写回原值</b><br>' + regs.map(function (rr) { return '0x' + hex2(rr) + ' ← ' + bk[rr]; }).join('，'),
+        '确认恢复', restoreAll);
+    });
+    await readAllVals();
+  }
+
+  // ⑧ DIS（板 0x01）0x00–0xFF 全量读写：读出全部有应答寄存器，任意地址可写；写前备份原值，可一键全部恢复
+  async function openDisRW() {
+    stopLivePoll();
+    state.monB2 = true; // 关闭弹层后自动恢复实时轮询
+    var sheet = showModal(
+      '<h2>⑧ DIS 0x01 全量读写</h2>' +
+      '<p class="sub">把 板 0x01（DIS）0x00–0xFF 所有有应答的寄存器读出来（约 240 个，需十几秒）。任选地址填新值写入并读回；写入前自动把原值备份到本机，可随时「恢复全部原值」。<b>写 DIS 参数有风险</b>，请逐项确认。</p>' +
+      '<div id="disOut" style="font-family:monospace;font-size:11px;line-height:1.55;white-space:pre-wrap;color:var(--text-2);max-height:150px;overflow:auto">读取中…</div>' +
+      '<div class="set-group" style="margin-top:8px">' +
+      '  <div class="set-label">单地址读写 <small>选中地址 → 填新值 → 写入并读回</small></div>' +
+      '  <div class="field" style="margin-top:4px;flex-wrap:wrap">' +
+      '    <select id="disSel" style="flex:1;min-width:150px"></select>' +
+      '    <input id="disVal" type="text" inputmode="numeric" placeholder="新值 0–65535" style="width:110px">' +
+      '  </div>' +
+      '  <div class="field" style="margin-top:6px;flex-wrap:wrap">' +
+      '    <button id="btnDisWrite" class="btn primary" type="button" style="flex:1">写入并读回</button>' +
+      '    <button id="btnDisRestore" class="btn outline" type="button" style="flex:1">恢复全部原值</button>' +
+      '  </div>' +
+      '  <div id="disCfm" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid var(--warn);border-radius:10px;font-size:12px;line-height:1.55;color:var(--text);background:var(--card-2)"></div>' +
+      '</div>' +
+      '<div id="disWrOut" style="font-family:monospace;font-size:11px;line-height:1.6;white-space:pre-wrap;color:var(--ok);min-height:46px"></div>' +
+      '<div class="sheet-actions" style="flex-wrap:wrap">' +
+      '  <button class="btn" id="btnDisReRead" type="button" style="flex:1">重读全部</button>' +
+      '  <button class="btn" id="btnDisCopy" type="button" style="flex:1">复制结果</button>' +
+      '  <button class="btn outline" id="btnDisClose" type="button" style="flex:1">关闭</button>' +
+      '</div>'
+    );
+    var outEl = $('#disOut', sheet), wrEl = $('#disWrOut', sheet), sel = $('#disSel', sheet), inp = $('#disVal', sheet), cfm = $('#disCfm', sheet);
+    var live = {}, pendingOp = null, bkKey = 'xc.disBackup';
+    function hex2(x) { return ('0' + x.toString(16).toUpperCase()).slice(-2); }
+    function loadBk() { try { return JSON.parse(localStorage.getItem(bkKey) || '{}') || {}; } catch (e) { return {}; } }
+    function saveBk(o) {
+      try {
+        if (!o || !Object.keys(o).length) { localStorage.removeItem(bkKey); }
+        else { localStorage.setItem(bkKey, JSON.stringify(o)); }
+      } catch (e) { }
+    }
+    function draw() {
+      var regs = Object.keys(live).map(Number).sort(function (a, b) { return a - b; });
+      var lines = [];
+      for (var i = 0; i < regs.length; i += 4) {
+        var seg = [];
+        for (var j = i; j < i + 4 && j < regs.length; j++) {
+          var rr = regs[j];
+          seg.push('0x' + hex2(rr) + '=' + ('     ' + live[rr]).slice(-5));
+        }
+        lines.push(seg.join('  '));
+      }
+      outEl.textContent = regs.length ? ('有应答 ' + regs.length + ' 个（板 0x01）\n' + lines.join('\n')) : '没有读到任何应答';
+    }
+    function fillSel(pick) {
+      var prev = sel.value;
+      sel.innerHTML = '';
+      Object.keys(live).map(Number).sort(function (a, b) { return a - b; }).forEach(function (rr) {
+        sel.appendChild(el('option', { value: String(rr), text: '0x' + hex2(rr) + ' · 当前 ' + live[rr] }));
+      });
+      var want = pick !== undefined && pick !== '' ? String(pick) : prev;
+      if (want && sel.querySelector('option[value="' + want + '"]')) { sel.value = want; }
+      else if (sel.querySelector('option[value="166"]')) { sel.value = '166'; }
+      if (sel.value && !inp.value) { inp.value = String(live[Number(sel.value)]); }
+    }
+    var reading = false;
+    async function readAll() {
+      if (reading) { return; }
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      reading = true;
+      live = {};
+      outEl.textContent = '读取中… 0/256';
+      for (var reg = 0; reg <= 0xff; reg++) {
+        if (!sv.paired || !modalOpen) { break; }
+        var val; // 注意 var 会提升：必须每轮清空，否则读失败会沿用上一个地址的值
+        val = undefined;
+        for (var tryN = 0; tryN < 2; tryN++) {
+          try { var x = await sv.readReg(1, reg, 2, 150); val = x.value; break; } catch (e) { }
+        }
+        if (typeof val === 'number') { live[reg] = val; }
+        if (reg % 16 === 15) { outEl.textContent = '读取中… ' + (reg + 1) + '/256（已有应答 ' + Object.keys(live).length + '）'; }
+      }
+      draw();
+      fillSel();
+      reading = false;
+      pushLog('DIS 0x01 全量读取：' + Object.keys(live).length + ' 个地址有应答');
+    }
+    sel.addEventListener('change', function () {
+      var rr = Number(sel.value);
+      if (typeof live[rr] === 'number') { inp.value = String(live[rr]); }
+    });
+    function showConfirm(html, okText, op) {
+      pendingOp = op;
+      cfm.style.display = 'block';
+      cfm.innerHTML = html + '<div class="field" style="margin-top:8px;flex-wrap:wrap">' +
+        '<button class="btn primary" id="disCfmOk" type="button" style="flex:1">' + okText + '</button>' +
+        '<button class="btn" id="disCfmCancel" type="button" style="flex:1">取消</button></div>';
+      $('#disCfmOk', cfm).addEventListener('click', function () {
+        var fn = pendingOp; pendingOp = null; cfm.style.display = 'none'; cfm.innerHTML = '';
+        if (fn) { fn(); }
+      });
+      $('#disCfmCancel', cfm).addEventListener('click', function () {
+        pendingOp = null; cfm.style.display = 'none'; cfm.innerHTML = '';
+      });
+    }
+    async function execWrite(reg, cur, nv) {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var bk = loadBk();
+      if (bk[reg] === undefined) { bk[reg] = cur; saveBk(bk); }
+      wrEl.textContent = '写入中…';
+      var msg = '【写入】0x01/0x' + hex2(reg) + '：原值 ' + cur + ' → ' + nv + '\n';
+      try {
+        var wr = await sv.writeReg(1, reg, nv, 2, 900);
+        msg += '写应答 status=' + wr.status + (wr.status === 0 || wr.status === 1 ? '（车端已确认）' : '（非 0/1，可能被拒绝）') + '\n';
+      } catch (e) {
+        msg += '写应答无回执（' + e.message + '）——以读回为准\n';
+      }
+      await sleepMs(250);
+      try {
+        var rb = await sv.readReg(1, reg, 2, 700);
+        live[reg] = rb.value;
+        if (reg === 0xa6) { syncDisParam(rb.value, rb.value === nv); }
+        if (rb.value === nv) { msg += '读回 = ' + rb.value + '  ✔ 写入生效'; }
+        else if (rb.value === cur) { msg += '读回 = ' + rb.value + '  ✘ 仍是原值（未生效或被拒绝）'; }
+        else { msg += '读回 = ' + rb.value + '  ⚠ 与新旧值都不同'; }
+      } catch (e2) {
+        msg += '读回失败：' + e2.message;
+      }
+      wrEl.textContent = msg;
+      draw(); fillSel(sel.value);
+      pushLog('DIS 0x01 写入：0x' + hex2(reg) + ' → ' + nv + '，' + (msg.indexOf('✔') >= 0 ? '读回一致' : '读回未确认'));
+      toast(msg.indexOf('✔') >= 0 ? '写入生效，读回一致' : '读回未确认，请看结果文字', 3200);
+    }
+    async function execRestore() {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开'); return; }
+      var bk = loadBk();
+      var regs = Object.keys(bk).map(Number);
+      if (!regs.length) { toast('本机没有备份过任何写入，无需恢复'); return; }
+      var out = ['【恢复原值】共 ' + regs.length + ' 个地址'];
+      wrEl.textContent = '恢复原值中 0/' + regs.length + '…';
+      for (var j = 0; j < regs.length; j++) {
+        var reg = regs[j], want = bk[reg];
+        var noAck = false;
+        wrEl.textContent = '恢复原值中 ' + (j + 1) + '/' + regs.length + '…';
+        try { await sv.writeReg(1, reg, want, 2, 700); } catch (e) { noAck = true; }
+        await sleepMs(260);
+        var line = '0x' + hex2(reg) + ' ← ' + want + '：';
+        try {
+          var rb = await sv.readReg(1, reg, 2, 700);
+          live[reg] = rb.value;
+          if (reg === 0xa6) { syncDisParam(rb.value, rb.value === want); }
+          if (rb.value === want) { line += '读回 ' + rb.value + ' ✔ 已恢复' + (noAck ? '（无回执）' : ''); delete bk[reg]; }
+          else { line += '读回 ' + rb.value + ' ✘ 未恢复' + (noAck ? '（无回执）' : ''); }
+        } catch (e2) {
+          line += '读回失败：' + e2.message;
+        }
+        out.push(line);
+        wrEl.textContent = out.join('\n');
+      }
+      saveBk(bk);
+      draw(); fillSel(sel.value);
+      pushLog('DIS 0x01 恢复原值：' + (Object.keys(bk).length ? '仍有未恢复项' : '全部恢复完成'));
+      toast(Object.keys(bk).length ? '部分地址未恢复成功，请查看结果' : '已全部恢复原值', 3200);
+    }
+    $('#btnDisClose', sheet).addEventListener('click', closeModal);
+    $('#btnDisReRead', sheet).addEventListener('click', function () { readAll(); });
+    $('#btnDisCopy', sheet).addEventListener('click', function () {
+      copyText('【DIS 0x01 全量寄存器】\n' + outEl.textContent + '\n\n' + (wrEl.textContent || ''));
+    });
+    $('#btnDisWrite', sheet).addEventListener('click', function () {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开，请重新连接车辆'); return; }
+      var reg = Number(sel.value);
+      var cur = live[reg];
+      if (typeof cur !== 'number') { toast('该地址当前值未知，请先点「重读全部」'); return; }
+      var nv = parseInt(String(inp.value).replace(/[^0-9]/g, ''), 10);
+      if (isNaN(nv) || nv < 0 || nv > 65535) { toast('新值必须是 0–65535 的整数'); return; }
+      if (nv === cur) { toast('新值和当前值相同，无需写入'); return; }
+      showConfirm(
+        '<b>⚠ 即将写入 板 0x01（DIS）/ 0x' + hex2(reg) + '</b><br>' +
+        '寄存器 0x' + hex2(reg) + '：<b>' + cur + '</b> → <b>' + nv + '</b>（Δ ' + (nv - cur > 0 ? '+' : '') + (nv - cur) + '）<br>' +
+        '· 原值会先备份到本机，可随时点「恢复全部原值」写回<br>' +
+        '· DIS 板寄存器含义多数未确认，写错可能影响仪表显示、限速、电量等<br>' +
+        '· 请只在车辆静止、封闭场地时操作',
+        '确认写入', function () { execWrite(reg, cur, nv); });
+    });
+    $('#btnDisRestore', sheet).addEventListener('click', function () {
+      var sv = state.session;
+      if (!sv || !sv.paired) { toast('连接已断开，请重新连接车辆'); return; }
+      var bk = loadBk();
+      var regs = Object.keys(bk).map(Number);
+      if (!regs.length) { toast('本机没有备份过任何写入，无需恢复'); return; }
+      var desc = regs.slice(0, 12).map(function (rr) { return '0x' + hex2(rr) + ' ← ' + bk[rr]; }).join('，') + (regs.length > 12 ? ' 等 ' + regs.length + ' 个' : '');
+      showConfirm('<b>⚠ 即将把之前写入过的 ' + regs.length + ' 个地址写回原值</b><br>' + desc, '确认恢复', execRestore);
+    });
+    await readAll();
   }
 
   function openLog() {
@@ -5087,7 +6559,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       '</div>' +
       '<div class="set-group">' +
       '  <div class="set-label">风险提示</div>' +
-      '  <p class="sub" style="margin:0">打开本工具时须先阅读并同意启动声明。参数寄存器默认按界面顺序映射（0x0200 起），若你的控制器固件地址不同，请在「设置 → 参数寄存器映射」校准。写入 Flash 后需断电重启生效，因参数设置不当造成的后果由使用者自行承担。</p>' +
+      '  <p class="sub" style="margin:0">打开本工具时须先阅读并同意启动声明。「母线限流（DIS 0x01/0xA6）」走固定实车寄存器，写入后自动读回校验；其余参数为参考预设（暂无实车寄存器），仅保存在本机，不会写入车辆。因参数设置不当造成的后果由使用者自行承担。</p>' +
       '</div>' +
       '<div class="sheet-actions"><button class="btn primary" data-act="close" type="button">知道了</button></div>',
       'sheet');
@@ -5105,18 +6577,15 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     if (t) { t.textContent = text; }
   }
   function updateConnUI() {
-    var btnC = $('#btnConnect'), btnS = $('#btnSim');
-    if (!btnC || !btnS) { return; }
-    btnC.disabled = false; btnS.disabled = false;
+    var btnC = $('#btnConnect');
+    if (!btnC) { return; }
+    btnC.disabled = false;
     // 车型识别结果展示在连接条
     var cm = $('#connModel');
     if (cm) {
       var am = activeModel();
       if (state.mode === 'ble' && am && am.model) {
         cm.textContent = am.auto ? '已识别：' + am.model.name : am.model.name;
-        cm.classList.add('show');
-      } else if (state.mode === 'sim' && am && am.model) {
-        cm.textContent = '演示车型：' + am.model.name;
         cm.classList.add('show');
       } else {
         cm.textContent = '';
@@ -5130,46 +6599,11 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       setChip('ble', '已连接 · ' + (state.sn || state.deviceName || '车辆'));
       btnC.textContent = '断开';
       btnC.classList.remove('primary'); btnC.classList.add('outline');
-      btnS.textContent = '模拟演示';
-    } else if (state.mode === 'sim') {
-      setChip('sim', '模拟演示中 · SN ' + state.sn);
-      btnC.textContent = '连接车辆';
-      btnC.classList.add('primary'); btnC.classList.remove('outline');
-      btnS.textContent = '退出模拟';
-      btnS.classList.add('outline');
     } else {
       setChip('', '未连接');
       btnC.textContent = '连接车辆';
       btnC.classList.add('primary'); btnC.classList.remove('outline');
-      btnS.textContent = '模拟演示';
-      btnS.classList.remove('outline');
     }
-    updateLiveFloat();
-  }
-
-  // ---------- 右下角悬浮实时数据小窗口 ----------
-  function renderLiveFloat() {
-    var grid = $('#liveFloatGrid');
-    if (!grid) { return; }
-    grid.innerHTML = '';
-    state.liveTileEls = state.liveTileEls || {};
-    var items = LIVE_TILES.filter(function (t) { return t.key !== 'gear'; }); // 8 项基础数据
-    items.forEach(function (t) {
-      var v = el('span', { class: 'num', id: 'lv_' + t.key, text: '--' });
-      var tile = el('div', { class: 'tile live-tile' },
-        el('div', { class: 'k', text: t.k }),
-        el('div', { class: 'v' }, v, t.u ? el('small', { text: t.u }) : null)
-      );
-      state.liveTileEls[t.key] = { val: v, tile: tile };
-      grid.appendChild(tile);
-    });
-  }
-  function updateLiveFloat() {
-    var f = $('#liveFloat');
-    if (!f) { return; }
-    var on = (state.mode === 'ble' || state.mode === 'sim');
-    f.classList.toggle('hidden', !on);
-    if (on && $('#liveFloatGrid') && $('#liveFloatGrid').children.length === 0) { renderLiveFloat(); }
   }
 
   function stopLivePoll() {
@@ -5255,31 +6689,32 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     if (!silent) { pushLog('已断开连接'); toast('已断开连接'); }
   }
 
-  // ---------- 读参数 ----------
+  // ---------- 读参数（只读标定了实车寄存器的项，如 DIS 0x01/0xA6 母线限流） ----------
   async function pullParams() {
     var s = state.session;
     if (!s || !s.paired) { return; }
     stopLivePoll();
-    pushLog('开始读取参数区：board 0x' + XP.BOARD.toString(16) + '，寄存器 0x' +
-      XP.params[0].reg.toString(16) + ' ~ 0x' + XP.params[XP.params.length - 1].reg.toString(16), '');
-    var ok = 0, failStreak = 0, firstFail = null;
-    for (var i = 0; i < XP.params.length; i++) {
-      var p = XP.params[i];
+    var rp = realParams();
+    var ok = 0, got = [], firstFail = null;
+    pushLog('开始读取实车参数：' + rp.map(function (p) {
+      return p.title + '（板 0x' + hexUp(p.real.board) + ' / 寄存器 0x' + hexUp(p.real.reg) + '）';
+    }).join('、'));
+    for (var i = 0; i < rp.length; i++) {
+      var p = rp[i];
       if (state.session !== s || !s.paired) { break; }
       try {
-        var r = await s.readReg(XP.BOARD, p.reg, 2, 320);
-        var v = XP.rawToVal(p, r.value);
-        if (v >= p.min - p.step && v <= p.max + p.step) {
+        var v = await readRealParam(s, p, 700);
+        if (typeof v === 'number' && isFinite(v)) {
           state.values[p.id] = roundTo(clamp(v, p.min, p.max), p.dec);
-          ok++; failStreak = 0;
+          ok++;
+          got.push(p.title.replace(/（.*?）/g, '') + ' = ' + valueText(p, state.values[p.id]));
           updateRow(p.id);
-          if (p.group === 'gear') { updateGearChips(); }
-        } else { failStreak++; }
+        } else { firstFail = '读回值无效'; }
       } catch (e) {
-        failStreak++;
-        if (!firstFail) { firstFail = '0x' + p.reg.toString(16) + '：' + e.message; }
+        if (!firstFail) {
+          firstFail = '板 0x' + hexUp(p.real.board) + ' / 0x' + hexUp(p.real.reg) + '：' + e.message;
+        }
       }
-      if (failStreak >= 4) { break; }
     }
     if (ok > 0) {
       saveValues();
@@ -5287,11 +6722,11 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       state.writtenFlag = false;
       refreshSync();
       updateLiveTiles();
-      pushLog('读取完成：' + ok + ' 项参数已同步自车辆' + (failStreak >= 4 ? '（其余寄存器无应答，已停止）' : ''), 'ok');
-      toast('已从车辆读取 ' + ok + ' 项参数', 2600);
+      pushLog('读取完成：实车参数已同步（' + got.join('，') + '）', 'ok');
+      toast('已从车辆读取：' + got.join('，'), 2800);
     } else {
-      pushLog('参数区读取无应答' + (firstFail ? '（' + firstFail + '）' : '') + '：车端可能使用其它寄存器映射，界面保留本机数值', 'err');
-      toast('车辆未返回参数区寄存器，已保留本机参数。可在「设置 → 参数寄存器映射」校准地址，或直接写入/使用模拟演示', 4600);
+      pushLog('实车参数读取无应答' + (firstFail ? '（' + firstFail + '）' : '') + '：界面保留本机数值', 'err');
+      toast('车辆未返回限流寄存器 0xA6，已保留本机数值（可重连重试）', 4200);
     }
     if (state.mode === 'ble' && state.session === s) { startLivePoll(); }
   }
@@ -5319,11 +6754,35 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
         out[keys[i]] = rawVal * def.scale; got++;
       } catch (e) { }
     }
+    // 板 0x01 / 0xA6：小陈（XiaoChen）里的「电流 / 限流」寄存器（小陈用滑块直接写它）
+    if (state.session === s && s.paired) {
+      try {
+        var ra6 = await s.readReg(1, 0xa6, 2, 260);
+        out.limitI = ra6.value; got++;
+      } catch (e) { }
+    }
+    // 板 0x02（原厂控制器）实车标定：0x8E=电压×32，0x90×2.82≈功率W（仪表1515W@537）
+    if (state.session === s && s.paired) {
+      try {
+        var r8e = await s.readReg(2, 0x8e, 2, 260);
+        var v2 = r8e.value / 32;
+        if (v2 > 20 && v2 < 120) { out.volt = v2; got++; }
+      } catch (e) { }
+      try {
+        var r90 = await s.readReg(2, 0x90, 2, 260);
+        var p2 = r90.value * 2.82;
+        if (p2 >= 0 && p2 < 30000) {
+          out.power = Math.round(p2);
+          out.busI = Math.round(p2 / (out.volt || 79.4) * 10) / 10; // 母线电流=功率/电压
+          got++;
+        }
+      } catch (e) { }
+    }
     state.liveBusy = false;
     if (state.session !== s) { return; }
     if (got > 0) {
       state.liveFails = 0;
-      if (state.liveFrom !== 'ble') { state.liveFrom = 'ble'; updateLiveSource(); pushLog('实时寄存器读取成功（DIS 0x01）'); }
+      if (state.liveFrom !== 'ble') { state.liveFrom = 'ble'; updateLiveSource(); pushLog('实时寄存器读取成功（DIS 0x01 + 控制器 0x02 标定）'); }
       var cur = state.live || {};
       for (var k in out) { cur[k] = out[k]; }
       if (out.speed !== undefined) { cur.rpm = Math.round(out.speed * 1000 / (60 * 1.35)); }
@@ -5341,7 +6800,7 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     updateLiveTiles();
   }
 
-  // ---------- 写入 Flash ----------
+  // ---------- 写入实车寄存器（只写 p.real 标定的项：板 0x01 DIS / 0xA6 母线限流） ----------
   async function writeFlash() {
     if (state.busy) { return; }
     var ids = dirtyIds();
@@ -5351,19 +6810,37 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       await new Promise(function (r) { setTimeout(r, 650); });
       state.synced = snapshot(); state.writtenFlag = true;
       state.busy = false; ft.textContent = '写入 Flash*'; refreshSync();
-      pushLog('模拟写入：' + (ids.length || XP.params.length) + ' 项参数已写入（寄存器 0x' + XP.FLASH_REG.toString(16) + ' ← 0x' + XP.FLASH_MAGIC.toString(16) + '），未连接真实车辆', 'ok');
-      toast('模拟模式：已模拟写入 ' + (ids.length || XP.params.length) + ' 项并提交 Flash（未操作真实车辆）', 3000);
+      pushLog('模拟写入：' + (ids.length || XP.params.length) + ' 项参数（演示，未连接真实车辆）', 'ok');
+      toast('模拟模式：已模拟写入 ' + (ids.length || XP.params.length) + ' 项（未操作真实车辆）', 3000);
       return;
     }
     if (state.mode !== 'ble' || !state.session || !state.session.paired) {
       toast('请先点「连接车辆」完成蓝牙认证；没有车辆可点「模拟演示」体验写入流程', 3200);
       return;
     }
-    var list = ids.length ? XP.params.filter(function (p) { return ids.indexOf(p.id) >= 0; }) : XP.params.slice();
-    var go = await confirmDialog('写入 Flash',
-      '即将向控制器写入 ' + list.length + ' 项参数' + (ids.length ? '（变更项）' : '（全部参数）') +
-      '，随后写 0x' + XP.FLASH_REG.toString(16).toUpperCase() + ' ← 0x' + XP.FLASH_MAGIC.toString(16).toUpperCase() + ' 保存到 Flash。\n\n' +
-      '· 写入期间请保持车辆静止并靠近车辆\n· 写入完成后需断电重启控制器生效\n· 参数异常可能导致控制器工作异常，请逐项确认后再写入',
+    var list = realParams().filter(function (p) { return !ids.length || ids.indexOf(p.id) >= 0; });
+    var skipped = XP.params.filter(function (p) { return !p.real && ids.indexOf(p.id) >= 0; });
+    if (!list.length) {
+      if (skipped.length) {
+        toast('这 ' + skipped.length + ' 项是参考预设（暂无实车寄存器），没有写入车辆；目前只有「母线限流 DIS 0x01/0xA6」可实车写入', 4800);
+      } else if (state.writtenFlag) {
+        toast('参数已写入车辆，请断电重启控制器后生效', 3200);
+      } else {
+        toast('没有待写入的实车参数');
+      }
+      return;
+    }
+    var lines = list.map(function (p) {
+      return '· ' + p.title + '：' + valueText(p, state.values[p.id]) +
+        '（板 0x' + hexUp(p.real.board) + ' / 寄存器 0x' + hexUp(p.real.reg) + '）';
+    });
+    var go = await confirmDialog('写入实车寄存器',
+      '即将写入 ' + list.length + ' 项实车寄存器（写后自动读回，读回一致才算生效）：\n' + lines.join('\n') + '\n\n' +
+      '· 写入前自动备份原值到本机（可在限流页或设置里恢复原值）\n' +
+      '· 写入期间请保持车辆静止并靠近车辆\n' +
+      '· 0xA6 是否真的限制放流，需写入后实测功率 / 极速确认\n' +
+      '· 参数异常可能导致控制器工作异常，请确认后再写入' +
+      (skipped.length ? '\n· 另有 ' + skipped.length + ' 项是参考预设（暂无实车寄存器），本次不会写入' : ''),
       '确认写入', '取消');
     if (!go) { return; }
     stopLivePoll();
@@ -5371,53 +6848,59 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     var ft2 = $('#flashText'), fb = $('#btnFlash');
     fb.disabled = true;
     refreshSync();
-    var ok = 0, fail = 0, streak = 0, failedIds = [];
+    var done = 0, failed = [];
     for (var i = 0; i < list.length; i++) {
       var p = list[i];
       if (!state.session || !state.session.paired) { break; }
       ft2.textContent = '写入中 ' + (i + 1) + '/' + list.length;
-      var raw = XP.enc(p, state.values[p.id]) & 0xffff;
+      var nv = state.values[p.id];
+      var raw = XP.enc(p, nv) & 0xffff;
+      var bk = loadA6Backup();
       try {
-        var r = await state.session.writeReg(XP.BOARD, p.reg, raw, 2, 650);
-        if (r.status === 0 || r.status === 1) { ok++; streak = 0; pushLog('写入 ' + p.id + ' @0x' + p.reg.toString(16) + ' ← ' + state.values[p.id] + '（raw 0x' + raw.toString(16) + '）'); }
-        else { fail++; failedIds.push(p.id); streak++; }
+        if (!bk || typeof bk.val !== 'number') {
+          try {
+            var orig = await readRealParam(state.session, p, 700);
+            if (typeof orig === 'number' && isFinite(orig)) { saveA6Backup(orig); }
+          } catch (e0) {
+            pushLog('写前读取原值失败（不阻止写入）：' + e0.message, 'err');
+          }
+        }
+        try {
+          var wr = await state.session.writeReg(p.real.board, p.real.reg, raw, p.real.len || 2, 900);
+          pushLog('写入 ' + p.title.replace(/（.*?）/g, '') + ' ← ' + valueText(p, nv) + '（raw 0x' + raw.toString(16) + '），写应答 status=' + wr.status);
+        } catch (e1) {
+          pushLog('写应答无回执（' + e1.message + '）——以读回为准', 'err');
+        }
+        await sleepMs(260);
+        var rb = await readRealParam(state.session, p, 800);
+        if (rb === nv) {
+          done++;
+          state.synced = state.synced || {};
+          state.synced[p.id] = nv;
+          state.writtenFlag = true;
+          updateRow(p.id);
+          pushLog('读回 ' + valueText(p, rb) + ' ✔ 写入生效', 'ok');
+        } else {
+          failed.push(p.title.replace(/（.*?）/g, '') + ' 读回 ' + valueText(p, rb) + '（目标 ' + valueText(p, nv) + '）');
+          pushLog('读回 ' + valueText(p, rb) + ' ✘ 未达到目标值 ' + valueText(p, nv), 'err');
+          if (typeof rb === 'number' && isFinite(rb)) { syncDisParam(rb, false); }
+        }
       } catch (e) {
-        fail++; failedIds.push(p.id); streak++;
-        pushLog('写入 ' + p.id + ' @0x' + p.reg.toString(16) + ' 失败：' + e.message, 'err');
-      }
-      if (streak >= 4) { break; }
-    }
-    var saved = false;
-    if (streak < 4 && ok > 0 && state.session && state.session.paired) {
-      ft2.textContent = '提交 Flash…';
-      try {
-        var fr = await state.session.writeReg(XP.BOARD, XP.FLASH_REG, XP.FLASH_MAGIC, 2, 1200);
-        saved = (fr.status === 0 || fr.status === 1);
-      } catch (e3) {
-        pushLog('Flash 提交失败：' + e3.message, 'err');
+        failed.push(p.title.replace(/（.*?）/g, '') + '：' + e.message);
+        pushLog('写入失败：' + e.message, 'err');
       }
     }
     ft2.textContent = '写入 Flash*';
     fb.disabled = false;
     state.busy = false;
-    if (ok === 0) {
-      toast('车端没有应答任何写入请求（寄存器可能不匹配），未修改参数', 4200);
-      refreshSync();
-    } else if (streak >= 4) {
-      toast('写入中断：连续无应答（成功 ' + ok + ' 项，失败 ' + fail + ' 项）。请检查车辆连接与寄存器映射', 4200);
-      var oldS = state.synced || {};
-      state.synced = snapshot();
-      failedIds.forEach(function (id) { state.synced[id] = oldS[id] !== undefined ? oldS[id] : null; });
-      refreshSync();
-    } else if (saved) {
-      state.synced = snapshot();
-      state.writtenFlag = true;
-      refreshSync();
-      pushLog('写入完成：' + ok + ' 项成功' + (fail ? '，' + fail + ' 项失败' : '') + '，Flash 已提交', 'ok');
-      toast('写入完成：' + ok + ' 项成功' + (fail ? '，' + fail + ' 项失败' : '') + '，已提交 Flash；断电重启后生效', 3600);
+    refreshSync();
+    if (done && !failed.length) {
+      toast('写入生效（读回一致）：' + list.map(function (p) { return p.title.replace(/（.*?）/g, '') + ' ' + valueText(p, state.values[p.id]); }).join('；') +
+        (skipped.length ? '。另有 ' + skipped.length + ' 项参考预设未写入' : ''), 4600);
+    } else if (done) {
+      toast('部分生效；未生效：' + failed.join('；'), 4800);
     } else {
-      pushLog('参数已写入 ' + ok + ' 项，但 Flash 提交未获应答', 'err');
-      toast('参数已写入（' + ok + ' 项），但 Flash 提交未获应答：重启前请再点一次「写入 Flash*」', 4200);
+      toast('未生效：' + (failed.join('；') || '车端无应答或读回不一致'), 4800);
     }
     if (state.mode === 'ble' && state.session && state.session.paired) { startLivePoll(); }
   }
@@ -5432,11 +6915,18 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
       else { toast('当前参数与车辆/本机已同步，没有待写入的改动'); }
       return;
     }
-    var names = ids.slice(0, 5).map(function (id) {
+    var realDirty = ids.filter(function (id) { var p = XP.byId[id]; return !!(p && p.real); });
+    var legacyCount = ids.length - realDirty.length;
+    if (!realDirty.length) {
+      toast('这 ' + legacyCount + ' 项改动是参考预设（暂无实车寄存器），不会写入车辆；目前只有「母线限流 DIS 0x01/0xA6」可实车写入', 4600);
+      return;
+    }
+    var names = realDirty.slice(0, 5).map(function (id) {
       var p = XP.byId[id];
       return p.title.replace(/（.*?）/g, '') + ' ' + valueText(p, state.values[id]);
     });
-    toast('待写入 ' + ids.length + ' 项：' + names.join('；') + (ids.length > 5 ? ' 等' : '') + '。点右侧「写入 Flash*」提交', 3800);
+    toast('待写入实车寄存器 ' + realDirty.length + ' 项：' + names.join('；') + (realDirty.length > 5 ? ' 等' : '') +
+      (legacyCount ? '（另有 ' + legacyCount + ' 项参考预设不会写入）' : '') + '。点「写入 Flash*」提交', 4200);
   }
 
   function bind() {
@@ -5444,16 +6934,11 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
     $('#btnBack').addEventListener('click', openAbout);
     $('#btnSettings').addEventListener('click', openSettings);
     $('#btnConnect').addEventListener('click', connectBle);
-    $('#btnSim').addEventListener('click', function () {
-      if (state.mode === 'sim') { stopSim(); toast('已退出模拟演示'); }
-      else { startSim(); }
-    });
-    var lfh = $('#liveFloatHead');
-    if (lfh) {
-      lfh.addEventListener('click', function () {
-        var f = $('#liveFloat');
-        f.classList.toggle('collapsed');
-        lfh.querySelector('.chev').style.transform = f.classList.contains('collapsed') ? 'rotate(180deg)' : '';
+    var simBtn = $('#btnSim');
+    if (simBtn) {
+      simBtn.addEventListener('click', function () {
+        if (state.mode === 'sim') { stopSim(); toast('已退出模拟演示'); }
+        else { startSim(); }
       });
     }
     $('#btnRefresh').addEventListener('click', function () {

@@ -569,9 +569,9 @@
  bus: 50, phase: 250, busEst: true, phaseEst: true, top: 65, poles: 30, limits: { E: 28, D: 48, S: 65 },
  aliases: ['M3 85C MAX', 'M385C MAX', 'M385CMAX'], src: '九号官网/摩托范：M3 85c MAX 系列 72V23Ah 铅酸、12 寸电机、极速 65–70；母线 50A、相 250A 估算' },
  { id: 'm3_85c', name: '九号 M385C（M3 85c）', series: 'M3', cls: '电摩', ebike: false, voltage: 72,
- platform: '72V 24Ah · 1500W / 2300W · 12 寸', ctrl: 'FOC / 鼹鼠控',
- bus: 30, phase: 90, busEst: true, phaseEst: true, top: 52, poles: 30, limits: { E: 26, D: 38, S: 52 },
- aliases: ['M3 85C', 'M385C', 'M385', 'M3 85 C', 'M385 C'], src: '官网 / 摩托范；电流按同系估算' },
+ platform: '72V 24Ah · 1500W / 2300W · 12 寸', ctrl: 'FOC / 鼹鼠控（相线 160–180A）',
+ bus: 40, phase: 180, busEst: false, phaseEst: false, top: 52, poles: 30, limits: { E: 26, D: 38, S: 52 }, capBus: 40,
+ aliases: ['M3 85C', 'M385C', 'M385', 'M3 85 C', 'M385 C'], src: '官网 / 摩托范：72V24Ah 1500W/2300W、极速 52；原厂控制器硬件最高支持 40A 放电（实测 0xA6 写完 100 放电仍只有 40A；0x01/0xA6=40、0x02/0x2C=40、F 档起步峰值≈41.5A），0xA6 只能在 40A 内往下调；相线 160–180A（网络资料，预设按上限 180A 封顶）' },
  { id: 'm3_95c', name: '九号 M395C（M3 95c）', series: 'M3', cls: '电摩', ebike: false, voltage: 72,
  platform: '72V 32Ah · 1500W / 2600W · 12 寸', ctrl: 'FOC / 鼹鼠控',
  bus: 40, phase: 120, busEst: true, phaseEst: true, top: 55, poles: 30, limits: { E: 28, D: 42, S: 55 },
@@ -731,10 +731,13 @@
  src: '同平台 400W 电自 + 换 72V 高倍率锂电估算（约 60–65 km/h，放流按原厂控上限 +50%），非实测'
  };
  }
- // 建议上限：原厂与解限参考值中较大者 +30%（仅作为预设封顶与 UI 提示，不是硬性安全保证）
+ // 控制器最高放电（母线/相线封顶）：实车确认的控制器铭牌/硬上限写 capBus/capPhase；
+ // 未单独标注的车型按「原厂与解限参考中较大值」作为控制器最高放电（不再凭空 +30% 给超规格预设）
  var bBus = Math.max(o.bus, (o.unlock && o.unlock.bus) || 0);
  var bPh = Math.max(o.phase, (o.unlock && o.unlock.phase) || 0);
- o.hard = { bus: r5(bBus * 1.3), phase: r5(bPh * 1.3) };
+ o.capBus = (typeof o.capBus === 'number' && o.capBus > 0) ? o.capBus : bBus;
+ o.capPhase = (typeof o.capPhase === 'number' && o.capPhase > 0) ? o.capPhase : bPh;
+ o.hard = { bus: Math.min(r5(bBus * 1.3), o.capBus), phase: Math.min(r5(bPh * 1.3), o.capPhase) };
  return o;
  });
 
@@ -785,6 +788,8 @@
  out['regenLimit_' + g] = r5(bus * (g === 'E' ? 0.30 : (g === 'D' ? 0.35 : 0.50)));
  });
  out.nitro = r5(bus * 1.1);
+ // 实车限流寄存器 DIS 0x01/0xA6：原厂 = 该车型原厂总限流；解限后按对应总流走
+ out.disLimit = r5(bus);
  out.fwBase = r5(ph * 0.22);
  out.fwLow = r5(ph * 0.32);
  out.poles = m.poles || 30;
@@ -849,8 +854,15 @@
  out.fwBase = r5(s.fwBase * fwB);
  out.fwLow = r5(s.fwLow * fwL);
  out.nitro = Math.min(r5(baseBus * 1.4), r5(baseBus * nt));
+ out.disLimit = Math.min(m.hard.bus, r5(s.disLimit * sb));
  }
  for (id in out) { if (Object.prototype.hasOwnProperty.call(out, id)) { out[id] = clampToParam(id, out[id]); } }
+ // 控制器最高放电封顶：母线/回收类 ≤ hard.bus，相线/电刹类 ≤ hard.phase（原厂控规格不可超）
+ for (id in out) {
+ if (!Object.prototype.hasOwnProperty.call(out, id)) { continue; }
+ if (/^busCont_|^regenLimit_|^disLimit$|^nitro$/.test(id)) { out[id] = Math.min(out[id], m.hard.bus); }
+ else if (/^maxPhase_|^ebrake_|^coast_/.test(id)) { out[id] = Math.min(out[id], m.hard.phase); }
+ }
  return {
  model: m, level: lv.id, label: lv.label, desc: lv.desc,
  values: out, hard: m.hard

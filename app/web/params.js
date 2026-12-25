@@ -43,6 +43,17 @@
   ];
 
   // ---------------------------------------------------------------
+  // 实车可写：母线限流（板 0x01 DIS / 0xA6）
+  // 小陈（XiaoChen_2.0）电流滑块 40–120A 写的就是这里：帧 5AA5 02 3E 01 02 A6 值 00（u16 小端）。
+  // p.real = { board, reg, len } 标定真实板号/寄存器/字节数，读写走 readRealParam/writeFlash，不参与旧的顺序映射。
+  // ---------------------------------------------------------------
+  params.push(
+    P('disLimit', 'dis', null, '母线限流（DIS 0x01 / 0xA6）',
+      '实车写入板 0x01（DIS）寄存器 0xA6（2 字节小端，单位 A）。点底部「写入 Flash*」写车并读回校验，写前自动备份原值；常用范围 40–120A，超 120A 车端可能无回包',
+      'A', 20, 120, 1, 50, 0, { real: { board: 0x01, reg: 0xa6, len: 2 } })
+  );
+
+  // ---------------------------------------------------------------
   // 分档动力、电刹与回收（E/D/S）
   // ---------------------------------------------------------------
   var gearDefs = {
@@ -245,9 +256,9 @@
 
   // page: 该分组归属的顶层页（monitor=监控 / param=参数 / mine=我的）
   var SECTIONS = [
-    { id: 'live', title: '实时数据', page: 'monitor' },
     { id: 'model', title: '车型识别与电流 / 弱磁推荐', page: 'monitor' },
-    { id: 'sample', title: '电机采样', page: 'monitor' },
+    { id: 'dis', title: '限流 · DIS 0x01 / 0xA6（实车可写）', page: 'param' },
+    { id: 'speed', title: '控制器限速 · 板 0x02（三层限速 / 车辆参数）', page: 'param' },
     { id: 'gear', title: '分档动力、电刹与回收（E/D/S）', page: 'param' },
     { id: 'regen', title: '松把动能回收（渐增）', page: 'param' },
     { id: 'brake', title: '制动与单转把精细调校', page: 'param' },
@@ -267,10 +278,10 @@
       map = map || {};
       api.BOARD = (typeof map.board === 'number') ? map.board : BOARD;
       var base = (typeof map.base === 'number') ? map.base : BASE;
-      params.forEach(function (p, i) { p.reg = base + i; });
+      params.forEach(function (p, i) { if (!p.real) { p.reg = base + i; } });
       if (map.regs) {
         for (var id in map.regs) {
-          if (byId[id] && typeof map.regs[id] === 'number') { byId[id].reg = map.regs[id] & 0xffff; }
+          if (byId[id] && !byId[id].real && typeof map.regs[id] === 'number') { byId[id].reg = map.regs[id] & 0xffff; }
         }
       }
     },

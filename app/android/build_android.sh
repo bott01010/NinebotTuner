@@ -32,7 +32,7 @@ cp "$WEB"/index.html "$WEB"/styles.css "$WEB"/params.js "$WEB"/models.js "$WEB"/
   -R "$B/res.zip" -A "$B/assets" \
   --java "$B/gen" \
   --min-sdk-version 23 --target-sdk-version 34 \
-  --version-code 24 --version-name 1.2.3 \
+  --version-code 53 --version-name 1.7.3 \
   --auto-add-overlay
 
 # 4) 编译 Java
@@ -63,7 +63,7 @@ if [ ! -f "$KS" ]; then
     -storepass "$KS_PASS" -keypass "$KS_PASS" \
     -dname "CN=Ninebot Tuner, OU=BLE Tuning, O=NinebotTuner, L=China, C=CN"
 fi
-OUT="$DIST/NinebotTuner-v1.2.3.apk"
+OUT="$DIST/NinebotTuner-v1.7.3.apk"
 "$JAVA" -jar "$BT/lib/apksigner.jar" sign --ks "$KS" --ks-key-alias xc \
   --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
   --v1-signing-enabled true --v2-signing-enabled true \

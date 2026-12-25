@@ -11,6 +11,10 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f5d2b'/%3E%3Cpath d='M36 8 16 36h13l-3 20 22-30H34z' fill='%23b6e388'/%3E%3C/svg%3E">
 <title>九号控调参</title>
 <link rel="stylesheet" href="styles.css">
+<style>
+  /* 只保留能写车的项：车型页的参考推荐/套用预设不显示；旧动能回收等参考区块不显示 */
+  .model-presets, .model-preset-label, .model-cur, #modelCur { display: none !important; }
+</style>
 </head>
 <body>
 <div id="app">
@@ -36,20 +40,9 @@
     <span id="connChip" class="status"><i class="dot"></i><span id="connText">未连接</span></span>
     <span id="connModel" class="conn-model"></span>
     <button id="btnConnect" class="btn primary">连接车辆</button>
-    <button id="btnSim" class="btn">模拟演示</button>
   </div>
 
   <main id="content"></main>
-
-  <div id="liveFloat" class="live-float hidden">
-    <button id="liveFloatHead" class="live-float-head" type="button">
-      <span>实时数据</span>
-      <span class="chev"></span>
-    </button>
-    <div id="liveFloatBody" class="live-float-body">
-      <div id="liveFloatGrid" class="tiles c2"></div>
-    </div>
-  </div>
 
   <div class="footnote">* 写入 Flash 后需断电重启控制器生效 · 参数写入有风险，请逐项确认后操作<br>车型电流 / 弱磁参考值来自网络公开资料，仅供参考，以实车为准<br>本工具为第三方调试工具，与九号（Ninebot）官方无关</div>
 </div>

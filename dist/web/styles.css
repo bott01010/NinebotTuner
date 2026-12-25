@@ -140,31 +140,6 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .global-conn .btn { flex: none; height: 30px; padding: 0 12px; border-radius: 9px; font-size: 12px; font-weight: 700; }
 .global-conn .btn.primary { flex: 0 0 auto; }
 
-/* ---------------- 右下角悬浮实时数据小窗口 ---------------- */
-.live-float {
-  position: fixed; right: 10px; bottom: calc(150px + env(safe-area-inset-bottom, 0px)); z-index: 45;
-  width: 190px; max-width: calc(100vw - 20px);
-  background: rgba(20, 20, 18, .6);
-  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, .12); border-radius: 14px;
-  box-shadow: 0 10px 32px rgba(0,0,0,.28); overflow: hidden;
-}
-.live-float.hidden { display: none; }
-.live-float-head {
-  width: 100%; display: flex; align-items: center; justify-content: space-between;
-  padding: 7px 10px; color: var(--title); font-size: 12.5px; font-weight: 700;
-  background: rgba(255, 255, 255, .06); border-bottom: 1px solid rgba(255, 255, 255, .08);
-}
-.live-float-head .chev {
-  width: 13px; height: 13px; transition: transform .18s;
-}
-.live-float-body { padding: 6px; }
-.live-float.collapsed .live-float-body { display: none; }
-.live-float .tiles.c2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
-.live-float .tile { padding: 5px 7px; border-radius: 8px; background: rgba(255, 255, 255, .05); }
-.live-float .tile .k { font-size: 9.5px; }
-.live-float .tile .v { font-size: 13px; font-weight: 700; }
-
 @media (min-width: 520px) {
   .global-conn { margin: 0; padding-left: 2px; padding-right: 2px; }
 }
@@ -806,3 +781,9 @@ html[data-theme="dark"] .seg button.sel { background: var(--chip-sel-bg); color:
   background: linear-gradient(180deg, var(--btn-1), var(--btn-2));
   color: var(--btn-text); box-shadow: var(--shadow);
 }
+
+.live-window { padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-2); }
+.live-window .tile { padding: 8px; }
+.live-window .tile .k { font-size: 10.5px; }
+.live-window .tile .v { font-size: 15px; font-weight: 700; }
+
